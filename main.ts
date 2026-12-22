@@ -12,7 +12,7 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,16 @@ try {
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+// Sunrun Kart Grand Prix: verify the packaged game stays static and zero-network.
+const indexHtml = readFileSync(join(out, 'game', 'index.html'), 'utf8');
+const remoteRefs = indexHtml.match(/(?:src|href)=["']https?:\/\//gi) ?? [];
+if (remoteRefs.length > 0) {
+  console.error(`sunrun-kart: ${remoteRefs.length} external resource reference(s) in game/index.html`);
+  process.exitCode = 1;
+} else {
+  console.log('sunrun-kart: static bundle verified (no external resource references).');
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
