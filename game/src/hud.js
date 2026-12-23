@@ -131,9 +131,16 @@ export function drawHud(ctx, world, opts = {}) {
     ctx.fillText(`BOOST ${p.boost.toFixed(1)}s`, gx + gw / 2, gy + 96);
   }
 
-  // --- Item slot ---
+  // --- Item slot (flashes on tile pickup) ---
   const ix = 400, iy = 548, iw = 118, ih = 106;
   panel(ctx, ix, iy, iw, ih);
+  if (world.itemFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, world.itemFlash / 0.6);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(ix - 3, iy - 3, iw + 6, ih + 6, 14); ctx.stroke();
+    ctx.restore();
+  }
   ctx.fillStyle = '#9fb2cc';
   ctx.textAlign = 'center';
   ctx.font = '800 12px Arial, sans-serif';
@@ -156,12 +163,17 @@ export function drawHud(ctx, world, opts = {}) {
     ctx.fillText('EMPTY', ix + iw / 2, iy + 52);
   }
 
-  // --- Status badges (mute / zoom / shortcut) ---
-  if (opts.muted || opts.zoom) {
+  // --- Status badges (slow / mute / zoom) ---
+  const badges = [
+    p.slow > 0 ? `SLOWED ${p.slow.toFixed(1)}s ▼` : '',
+    opts.muted ? 'MUTED [M]' : '',
+    opts.zoom ? 'ZOOM [Z]' : '',
+  ].filter(Boolean);
+  if (badges.length) {
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#ffd24a';
+    ctx.fillStyle = p.slow > 0 ? '#ff8a3d' : '#ffd24a';
     ctx.font = '800 12px Arial, sans-serif';
-    ctx.fillText([opts.muted ? 'MUTED [M]' : '', opts.zoom ? 'ZOOM [Z]' : ''].filter(Boolean).join(' · '), W - 34, 210);
+    ctx.fillText(badges.join(' · '), W - 34, 210);
   }
 
   // --- Bottom keybind strip ---

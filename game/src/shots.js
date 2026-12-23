@@ -40,8 +40,8 @@ export function applyShot(world, shot, ui) {
 
   if (shot === 'race') {
     world.raceTime = 36.42;
-    // Spread the pack across the loop with the player in 4th on lap 2.
-    const base = L * 1.18;
+    // AURORA RIDGE: player in 4th on lap 2, approaching a row of labelled item tiles.
+    const base = L * 1.625;
     const p = world.player;
     placeKart(p, track, base, 0);
     const rivals = world.karts.filter(k => !k.isPlayer);
@@ -60,14 +60,18 @@ export function applyShot(world, shot, ui) {
     p.drifting = false;
     world.fx.flame(p);
     world.fx.flame(p);
-    world.floaters.push({ x: p.x, y: p.y - 42, text: 'LAP 2', color: '#7be3e0', size: 20, life: 1.2, maxLife: 1.2 });
+    world.fx.floater(p, '>> TURBO', '#ffd24a', 20);
+    world.floaters.push({ x: p.x, y: p.y - 62, text: 'LAP 2', color: '#7be3e0', size: 18, life: 1.2, maxLife: 1.2 });
+    // A dropped SLOW TRAP visible on the road ahead.
+    const sp = track.pointAt(track.startS + base + 108);
+    world.slicks.push({ x: sp.x + sp.nx * -8, y: sp.y + sp.ny * -8, owner: rivals[0], life: 9, age: 1, kind: 'OIL' });
     return;
   }
 
   if (shot === 'drift') {
     world.raceTime = 24.86;
-    // Player mid-drift through the sweeping bend at 28% of the lap.
-    const s = L * 0.275;
+    // Player mid-drift through the hairpin at 47.5% of the lap.
+    const s = L * 0.475;
     const p = world.player;
     placeKart(p, track, s, -12);
     const pr = track.pointAt(track.startS + s);
@@ -87,7 +91,7 @@ export function applyShot(world, shot, ui) {
     for (let i = 0; i < rivals.length; i++) {
       placeKart(rivals[i], track, s + rivalOffsets[i], ((i % 3) - 1) * 12);
     }
-    world.cameraZoom = 1.30;
+    world.cameraZoom = 1.18;
     return;
   }
 

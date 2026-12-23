@@ -1,4 +1,5 @@
-// ai.js — nine rival drivers with three skill tiers, racing lines, shortcut choices and item tactics.
+// ai.js — nine rival drivers with three distinct roles (CHASE / BLOCK / ITEM),
+// skill tiers, racing lines, shortcut choices, visible-tile targeting and item tactics.
 import { forwardGap } from './tracks.js';
 
 function wrapAngle(a) {
@@ -7,9 +8,35 @@ function wrapAngle(a) {
   return a;
 }
 
+const PREFERRED_TILES = {
+  CHASE: { TURBO: 3, SPARK: 2, SHIELD: 1, OIL: 0 },
+  BLOCK: { OIL: 3, SHIELD: 2, TURBO: 1, SPARK: 0 },
+  ITEM:  { SHIELD: 2, OIL: 3, SPARK: 2, TURBO: 1 },
+};
+
+// Pick a nearby visible tile that matches the driver's role, if worth swerving for.
+function chooseTile(kart, track, role) {
+  if (kart.item) return null;
+  const pref = PREFERRED_TILES[role] || PREFERRED_TILES.CHASE;
+  const L = track.length;
+  let best = null, bestScore = 0;
+  for (const box of track.itemBoxes) {
+    if (!box.active) continue;
+    const ahead = forwardGap(kart.s, box.s, L);
+    if (ahead < 18 || ahead > 210) continue;
+    const weight = pref[box.kind] ?? 0;
+    if (weight <= 0) continue;
+    const laneCost = Math.abs(box.lat - kart.line) * 0.022;
+    const score = weight * 1.4 - ahead / 180 - laneCost;
+    if (score > bestScore) { bestScore = score; best = box; }
+  }
+  return best;
+}
+
 export function aiInput(kart, track, player, raceTime, dt, world) {
   const L = track.length;
   const lookahead = 72 + kart.speed * 0.20;
+  const role = kart.role || 'CHASE';
   let tx, ty;
 
   // ACE and PRO rivals commit to the shortcut once at its entrance, then follow
@@ -38,7 +65,20 @@ export function aiInput(kart, track, player, raceTime, dt, world) {
   if (!onShortcutLine) {
     const p = track.pointAt(kart.s + lookahead);
     const weave = Math.sin(raceTime * 0.55 + kart.aiPhase) * 5;
-    const lat = kart.line + weave;
+    let lat = kart.line + weave;
+
+    // CHASE / ITEM: steer toward a visible item tile that fits their role.
+    const tile = chooseTile(kart, track, role);
+    if (tile) lat = tile.lat;
+
+    // BLOCK: when the player is right behind, slide across to defend the inside line.
+    if (role === 'BLOCK' && !kart.item) {
+      const behind = kart.progress - player.progress;
+      if (behind > 8 && behind < 165) {
+        const pLat = track.project(player.x, player.y, player.idx).lat;
+        lat = Math.max(-19, Math.min(19, pLat * 0.85 + kart.line * 0.15));
+      }
+    }
     tx = p.x + p.nx * lat;
     ty = p.y + p.ny * lat;
   }
@@ -58,21 +98,42 @@ export function aiInput(kart, track, player, raceTime, dt, world) {
     const lift = Math.min(0.34, (bend - 0.28) * 0.85) * (1.15 - kart.skill);
     throttle = Math.min(throttle, 1 - lift);
   }
-  // Gentle rubber-banding keeps the pack close without feeling rigged.
-  if (kart.progress > player.progress + 420 && kart.skill < 0.96) throttle *= 0.93;
-  if (kart.progress < player.progress - 520 && kart.skill > 0.77 && kart.boost <= 0) throttle *= 1.04;
+
+  // Role-based pace: CHASE pushes harder when behind, BLOCK holds the line ahead,
+  // ITEM drivers balance pace with tile collection. Gentle rubber-banding keeps it fair.
+  const gap = kart.progress - player.progress;
+  if (role === 'CHASE' && gap < -70 && kart.boost <= 0) throttle *= 1.075;
+  if (role === 'BLOCK' && gap > 0 && gap < 150) throttle *= 1.025;
+  if (gap > 420 && kart.skill < 0.96) throttle *= 0.93;
+  if (gap < -520 && kart.skill > 0.77 && kart.boost <= 0) throttle *= 1.04;
+  if (kart.slow > 0) throttle = Math.min(1, throttle * 1.05);
 
   // Rivals hold a clean grip line; drift-charge boosting is the player's skill expression.
   const drift = false;
 
   kart.aiItemTimer -= dt;
   if (kart.item && kart.aiItemTimer <= 0) {
+    const aheadRival = world.karts.some(o => o !== kart && !o.finished && o.progress > kart.progress && o.progress < kart.progress + 250);
+    const behindRival = world.karts.some(o => o !== kart && !o.finished && o.progress < kart.progress && o.progress > kart.progress - 180);
     let use = false;
-    if (kart.item === 'TURBO') use = Math.abs(err) < 0.22;
-    else if (kart.item === 'SHIELD') use = true;
-    else if (kart.item === 'SPARK') use = world.karts.some(o => o !== kart && o.progress > kart.progress && o.progress < kart.progress + 250);
-    else if (kart.item === 'OIL') use = world.karts.some(o => o !== kart && o.progress < kart.progress && o.progress > kart.progress - 180);
-    if (use) { world.useItem(kart); kart.aiItemTimer = 1.6 + (kart.gridIndex % 3) * 0.35; }
+    if (role === 'CHASE') {
+      if (kart.item === 'TURBO') use = Math.abs(err) < 0.26;
+      else if (kart.item === 'SPARK') use = aheadRival;
+      else if (kart.item === 'SHIELD') use = aheadRival || behindRival;
+      else if (kart.item === 'OIL') use = aheadRival && gap < 0;
+    } else if (role === 'BLOCK') {
+      if (kart.item === 'OIL') use = behindRival && gap > 0;
+      else if (kart.item === 'SHIELD') use = true;
+      else if (kart.item === 'TURBO') use = Math.abs(err) < 0.18 && gap < 400;
+      else if (kart.item === 'SPARK') use = aheadRival;
+    } else {
+      // ITEM: hold the tile until a target is in range.
+      if (kart.item === 'TURBO') use = Math.abs(err) < 0.22 && (aheadRival || gap < 0);
+      else if (kart.item === 'SHIELD') use = behindRival || kart.slow > 0;
+      else if (kart.item === 'SPARK') use = aheadRival;
+      else if (kart.item === 'OIL') use = behindRival;
+    }
+    if (use) { world.useItem(kart); kart.aiItemTimer = 1.2 + (kart.gridIndex % 3) * 0.3; }
   }
 
   return { steer, throttle, drift };

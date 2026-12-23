@@ -1,16 +1,16 @@
-// items.js — item crate pickups, comeback-weighted roulette, spark shots and oil slicks.
-import { applyBoost, applyHit } from './physics.js';
+// items.js — visible road item tiles, TURBO / SHIELD / SLOW TRAP / SPARK pickups and effects.
+import { applyBoost, applyHit, applySlow } from './physics.js';
 import { ITEMS } from './config.js';
 
 const TYPES = Object.keys(ITEMS);
 
+// Fallback weighted roulette, ordered to match ITEMS (TURBO, SHIELD, OIL, SPARK).
 export function rollItem(rank, rand) {
-  // Trailing karts draw more TURBO and SPARK for genuine comeback potential.
   const weights = rank <= 3
-    ? [0.18, 0.16, 0.34, 0.32]
+    ? [0.18, 0.32, 0.34, 0.16]
     : rank <= 6
-      ? [0.28, 0.26, 0.24, 0.22]
-      : [0.38, 0.34, 0.16, 0.12];
+      ? [0.28, 0.22, 0.24, 0.26]
+      : [0.38, 0.12, 0.16, 0.34];
   const r = rand();
   let acc = 0;
   for (let i = 0; i < TYPES.length; i++) {
@@ -33,10 +33,11 @@ export function useItem(kart, world) {
     kart.shield = 6.5;
     fx.itemUse(kart, kind);
   } else if (kind === 'OIL') {
+    // SLOW TRAP: a visible slick that drags any rival's speed down for 2.6s.
     world.slicks.push({
       x: kart.x - Math.cos(kart.angle) * 28,
       y: kart.y - Math.sin(kart.angle) * 28,
-      owner: kart, life: 8.0, age: 0,
+      owner: kart, life: 9.0, age: 0, kind: 'OIL',
     });
     fx.itemUse(kart, kind);
   } else if (kind === 'SPARK') {
@@ -60,21 +61,21 @@ export function useItem(kart, world) {
 export function updateItems(world, dt) {
   const { track, karts, fx } = world;
 
-  // Crates.
+  // Visible item tiles: pick up the exact kind printed on the tile, then respawn.
   for (const box of track.itemBoxes) {
     if (!box.active) {
       box.respawn -= dt;
-      if (box.respawn <= 0) box.active = true;
+      if (box.respawn <= 0) { box.active = true; box.flash = 0.35; }
       continue;
     }
+    box.flash = Math.max(0, box.flash - dt);
     for (const k of karts) {
       if (k.item || k.finished) continue;
       if ((k.x - box.x) ** 2 + (k.y - box.y) ** 2 < 22 ** 2) {
-        const rank = karts.filter(o => !o.finished && o.progress > k.progress).length + 1;
-        k.item = rollItem(rank, world.rand);
+        k.item = box.kind || rollItem(1, world.rand);
         box.active = false;
         box.respawn = 4.5;
-        fx.pickup(k, k.item);
+        fx.pickup(k, k.item, box);
         break;
       }
     }
@@ -108,15 +109,15 @@ export function updateItems(world, dt) {
     if (hit) world.projectiles.splice(i, 1);
   }
 
-  // Oil slicks.
+  // Slow-trap slicks: drag speed down instead of a full spinout; a shield still blocks.
   for (let i = world.slicks.length - 1; i >= 0; i--) {
     const s = world.slicks[i];
     s.life -= dt; s.age += dt;
     if (s.life <= 0) { world.slicks.splice(i, 1); continue; }
     for (const k of karts) {
       if (k.finished || (k === s.owner && s.age < 0.9)) continue;
-      if ((k.x - s.x) ** 2 + (k.y - s.y) ** 2 < 19 ** 2) {
-        applyHit(k, fx);
+      if ((k.x - s.x) ** 2 + (k.y - s.y) ** 2 < 20 ** 2) {
+        applySlow(k, fx);
         world.slicks.splice(i, 1);
         break;
       }

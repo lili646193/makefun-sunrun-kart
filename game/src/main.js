@@ -1,5 +1,5 @@
 // main.js — Sunrun Kart Grand Prix bootstrap, fixed-step loop, effects director and UI wiring.
-import { W, H, STEP, LAPS, TRACKS, RIVALS, PLAYER_COLOR, PLAYER_ACCENT, PLAYER_NAME } from './config.js';
+import { W, H, STEP, LAPS, TRACKS, RIVALS, ITEMS, PLAYER_COLOR, PLAYER_ACCENT, PLAYER_NAME } from './config.js';
 import { buildTrack } from './tracks.js';
 import { createKart, snapKartToTrack, stepKart, resolveKartCollisions, applyBoost } from './physics.js';
 import { aiInput } from './ai.js';
@@ -73,15 +73,38 @@ const fx = {
   },
   boost(kart, power) { if (kart.isPlayer) audio.boost(power >= 1.5 ? 3 : 2); },
   pad(kart) { if (kart.isPlayer) { audio.boost(2); this.floater(kart, 'BOOST PAD', '#ffd24a', 18); } },
-  pickup(kart, item) {
-    if (kart.isPlayer) { audio.pickup(); this.floater(kart, `${item}!`, '#7be3e0', 19); }
+  pickup(kart, item, box) {
+    const it = ITEMS[item] || ITEMS.TURBO;
+    if (kart.isPlayer) {
+      audio.pickup(item);
+      this.floater(kart, `${it.glyph} ${it.label}`, it.color, 20);
+      world.itemFlash = 0.6;
+    }
+    // Burst of matching-colour sparks at the tile for immediate visual feedback.
+    const bx = box ? box.x : kart.x, by = box ? box.y : kart.y;
+    for (let i = 0; i < 14; i++) {
+      world.particles.push({
+        x: bx + (rand() - 0.5) * 16,
+        y: by + (rand() - 0.5) * 16,
+        vx: (rand() - 0.5) * 200,
+        vy: (rand() - 0.5) * 200,
+        r: 2.4 + rand() * 3,
+        color: i % 3 === 0 ? '#ffffff' : it.color,
+        life: 0.32 + rand() * 0.30, maxLife: 0.62,
+      });
+    }
   },
   itemUse(kart, kind) {
     if (kart.isPlayer) audio.boost(1);
     if (kind === 'SHIELD') this.floater(kart, 'SHIELD UP', '#5de6ff', 17);
-    if (kind === 'OIL') this.floater(kart, 'OIL DROP', '#caa8ff', 17);
+    if (kind === 'OIL') this.floater(kart, 'SLOW TRAP', '#ff8a3d', 17);
     if (kind === 'SPARK') this.floater(kart, 'SPARK SHOT', '#ff5d7a', 17);
   },
+  slowHit(kart) {
+    if (kart.isPlayer) { audio.slowHit(); this.floater(kart, 'SLOWED!', '#ff8a3d', 20); }
+    for (let i = 0; i < 9; i++) this.particle(kart, '#ff8a3d', 3.4, 16, 95);
+  },
+  slowDrip(kart) { this.particle(kart, '#ff8a3d', 2.8, 12, 28); },
   spinout(kart) {
     if (kart.isPlayer) { audio.hit(); this.floater(kart, 'SPINOUT!', '#ff5d7a', 21); }
     for (let i = 0; i < 10; i++) this.particle(kart, '#ff8c5a', 3.5, 18, 110);
@@ -140,8 +163,10 @@ const ui = {
     }).join('');
   },
   syncTrackButtons() {
-    document.getElementById('btnTrack1').classList.toggle('active', trackIndex === 0);
-    document.getElementById('btnTrack2').classList.toggle('active', trackIndex === 1);
+    for (let i = 1; i <= TRACKS.length; i++) {
+      const b = document.getElementById(`btnTrack${i}`);
+      if (b) b.classList.toggle('active', trackIndex === i - 1);
+    }
   },
 };
 
@@ -165,7 +190,7 @@ function makeWorld() {
     track, karts, player: karts.find(k => k.isPlayer),
     phase: 'title', countdown: 3, raceTime: 0,
     particles: [], floaters: [], projectiles: [], slicks: [],
-    cameraZoom: 1, shot: null,
+    itemFlash: 0, cameraZoom: 1, shot: null,
     rand, fx, useItem(k) { return useItem(k, world); },
   };
 }
@@ -216,6 +241,7 @@ document.getElementById('btnTitle').addEventListener('click', () => goTitle());
 document.getElementById('btnNext').addEventListener('click', () => switchTrack());
 document.getElementById('btnTrack1').addEventListener('click', () => { trackIndex = 0; ui.syncTrackButtons(); goTitle(); });
 document.getElementById('btnTrack2').addEventListener('click', () => { trackIndex = 1; ui.syncTrackButtons(); goTitle(); });
+document.getElementById('btnTrack3').addEventListener('click', () => { trackIndex = 2; ui.syncTrackButtons(); goTitle(); });
 
 function step(dt) {
   input.tick(dt);
@@ -234,6 +260,7 @@ function step(dt) {
   }
 
   world.raceTime += dt;
+  world.itemFlash = Math.max(0, world.itemFlash - dt);
   const drv = input.drive(world.player);
   stepKart(world.player, drv, world.track, dt, fx, world.raceTime);
   for (const k of world.karts) {
@@ -287,10 +314,13 @@ function frame(now) {
 }
 
 // Boot.
+const shot = new URLSearchParams(location.search).get('shot');
+// Each reproducible shot showcases a different circuit so all three are visible in the dossier.
+const SHOT_TRACK = { title: 0, race: 2, drift: 1, finish: 0 };
+if (shot && Object.prototype.hasOwnProperty.call(SHOT_TRACK, shot)) trackIndex = SHOT_TRACK[shot];
 world = makeWorld();
 Object.defineProperty(window, '__world', { get: () => world });
 ui.syncTrackButtons();
-const shot = new URLSearchParams(location.search).get('shot');
 if (shot && ['title', 'race', 'drift', 'finish'].includes(shot)) {
   applyShot(world, shot, ui);
   paused = true;
