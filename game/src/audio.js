@@ -78,26 +78,11 @@ export function createAudio() {
       tone(180 + tier * 40, 760 + tier * 140, 0.34, 'sawtooth', 0.11);
       tone(420, 1180, 0.26, 'triangle', 0.06, 0.03);
     },
-    // 4. Item tile pickup: a distinct three-note arpeggio per item type.
-    pickup(kind = 'TURBO') {
-      if (kind === 'TURBO') {
-        tone(523, 523, 0.08, 'square', 0.075);
-        tone(659, 659, 0.08, 'square', 0.075, 0.06);
-        tone(1047, 1047, 0.16, 'square', 0.085, 0.12);
-      } else if (kind === 'SHIELD') {
-        tone(440, 660, 0.13, 'triangle', 0.09);
-        tone(880, 880, 0.18, 'sine', 0.08, 0.08);
-      } else if (kind === 'OIL') {
-        tone(392, 294, 0.11, 'sawtooth', 0.08);
-        tone(294, 196, 0.18, 'square', 0.075, 0.08);
-      } else {
-        tone(740, 990, 0.08, 'square', 0.075);
-        tone(990, 1320, 0.14, 'square', 0.08, 0.07);
-      }
-    },
-    slowHit() {
-      tone(330, 92, 0.44, 'sawtooth', 0.11);
-      tone(180, 70, 0.32, 'triangle', 0.08, 0.04);
+    // 4. Item pickup / crate chime: three-note arpeggio.
+    pickup() {
+      tone(523, 523, 0.09, 'square', 0.07);
+      tone(659, 659, 0.09, 'square', 0.07, 0.07);
+      tone(880, 880, 0.14, 'square', 0.08, 0.14);
     },
     // 5. Spinout hit: descending buzz + thud.
     hit() {

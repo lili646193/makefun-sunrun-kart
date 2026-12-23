@@ -19,7 +19,7 @@ export function createKart(spec, slot, track, gridIndex) {
     driftHeld: false, drifting: false, driftDir: 0,
     charge: 0, tier: 0,
     boost: 0, boostPower: 1, padCooldown: 0,
-    spin: 0, invuln: 0, shield: 0, slow: 0,
+    spin: 0, invuln: 0, shield: 0,
     item: null,
     idx: 0, s: 0, prevS: 0, progress: 0, lap: 1,
     onShortcut: false, offroad: false,
@@ -49,22 +49,6 @@ export function applyBoost(kart, duration, power, fx) {
   if (fx) fx.boost(kart, power);
 }
 
-export function applySlow(kart, fx) {
-  if (kart.invuln > 0 || kart.finished) return false;
-  if (kart.shield > 0) {
-    kart.shield = 0;
-    kart.invuln = 0.6;
-    if (fx) fx.shieldBreak(kart);
-    return false;
-  }
-  kart.slow = Math.max(kart.slow, 2.6);
-  kart.speed *= 0.62;
-  kart.vx *= 0.62;
-  kart.vy *= 0.62;
-  if (fx) fx.slowHit(kart);
-  return true;
-}
-
 export function applyHit(kart, fx) {
   if (kart.invuln > 0 || kart.finished) return false;
   if (kart.shield > 0) {
@@ -91,7 +75,6 @@ export function stepKart(kart, input, track, dt, fx, raceTime) {
   kart.invuln = Math.max(0, kart.invuln - dt);
   kart.shield = Math.max(0, kart.shield - dt);
   kart.boost = Math.max(0, kart.boost - dt);
-  kart.slow = Math.max(0, kart.slow - dt);
   if (kart.boost === 0) kart.boostPower = 1;
 
   const pr = track.project(kart.x, kart.y, kart.idx);
@@ -142,8 +125,7 @@ export function stepKart(kart, input, track, dt, fx, raceTime) {
   const baseMax = 258 * (kart.isPlayer ? 1 : (0.74 + kart.skill * 0.26));
   const boostMult = kart.boost > 0 ? kart.boostPower : 1;
   const surfaceMult = kart.offroad ? 0.70 : (kart.onShortcut ? 1.04 : 1);
-  const slowMult = kart.slow > 0 ? 0.56 : 1;
-  const maxSpeed = baseMax * boostMult * surfaceMult * slowMult;
+  const maxSpeed = baseMax * boostMult * surfaceMult;
 
   // Drift: hold SHIFT while steering at speed to slide and fill the charge gauge.
   const canDrift = input.drift && Math.abs(steer) > 0.18 && kart.speed > 90 &&
@@ -181,7 +163,7 @@ export function stepKart(kart, input, track, dt, fx, raceTime) {
   }
 
   const cos = Math.cos(kart.angle), sin = Math.sin(kart.angle);
-  const accel = (throttle >= 0 ? 380 * throttle : 260 * throttle) * (kart.slow > 0 ? 0.62 : 1);
+  const accel = (throttle >= 0 ? 380 * throttle : 260 * throttle);
   kart.vx += cos * accel * dt;
   kart.vy += sin * accel * dt;
 
@@ -232,9 +214,8 @@ export function stepKart(kart, input, track, dt, fx, raceTime) {
     kart.y -= ny * side * push;
     kart.vx *= 0.78; kart.vy *= 0.78;
   }
-  if (kart.offroad && fx && fx.rand() < 0.18) fx.dust(kart);
-  if (kart.boost > 0 && fx && fx.rand() < 0.85) fx.flame(kart);
-  if (kart.slow > 0 && fx && fx.rand() < 0.45) fx.slowDrip(kart);
+  if (kart.offroad && fx && (fx && fx.rand ? fx.rand() : 0.5) < 0.18) fx.dust(kart);
+  if (kart.boost > 0 && fx && (fx && fx.rand ? fx.rand() : 0.5) < 0.85) fx.flame(kart);
 }
 
 export function resolveKartCollisions(karts, fx) {

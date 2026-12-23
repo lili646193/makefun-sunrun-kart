@@ -11,17 +11,17 @@ export const PLAYER_COLOR = '#ffd24a';
 export const PLAYER_ACCENT = '#fff9e6';
 export const PLAYER_NAME = 'YOU · SUNRUN';
 
-// Three difficulty tiers, three distinct AI roles: CHASE (comeback), BLOCK (defend line), ITEM (tactics).
+// Three difficulty tiers, three distinct paint schemes per tier.
 export const RIVALS = [
-  { name: 'VEGA SOL',     color: '#ff4d6d', accent: '#ffd9e0', tier: 'ACE',    role: 'BLOCK', skill: 0.985, line: -7,  aggression: 0.85 },
-  { name: 'NOVA KESTREL', color: '#8a63ff', accent: '#e2d6ff', tier: 'ACE',    role: 'ITEM',  skill: 0.965, line:  8,  aggression: 0.75 },
-  { name: 'RIO MAGNET',   color: '#00d2b8', accent: '#c9fff5', tier: 'ACE',    role: 'CHASE', skill: 0.950, line: -3,  aggression: 0.90 },
-  { name: 'CINDER PIP',   color: '#ff9e2c', accent: '#ffe5bd', tier: 'PRO',    role: 'CHASE', skill: 0.880, line:  9,  aggression: 0.65 },
-  { name: 'MIRA GLASS',   color: '#49b8ff', accent: '#d8f2ff', tier: 'PRO',    role: 'ITEM',  skill: 0.860, line: -10, aggression: 0.55 },
-  { name: 'TALA BRINE',   color: '#b9e645', accent: '#f0ffc2', tier: 'PRO',    role: 'BLOCK', skill: 0.845, line:  2,  aggression: 0.70 },
-  { name: 'DOT COMET',    color: '#ff89c7', accent: '#ffe0f1', tier: 'ROOKIE', role: 'CHASE', skill: 0.770, line: -12, aggression: 0.40 },
-  { name: 'ORIN SAND',    color: '#c99563', accent: '#f5dfc4', tier: 'ROOKIE', role: 'BLOCK', skill: 0.750, line:  12, aggression: 0.35 },
-  { name: 'BOLT FINCH',   color: '#93a9c8', accent: '#e6eef8', tier: 'ROOKIE', role: 'ITEM',  skill: 0.730, line: -4,  aggression: 0.50 },
+  { name: 'VEGA SOL',     color: '#ff4d6d', accent: '#ffd9e0', tier: 'ACE',    skill: 0.985, line: -7,  aggression: 0.85 },
+  { name: 'NOVA KESTREL', color: '#8a63ff', accent: '#e2d6ff', tier: 'ACE',    skill: 0.965, line:  8,  aggression: 0.75 },
+  { name: 'RIO MAGNET',   color: '#00d2b8', accent: '#c9fff5', tier: 'ACE',    skill: 0.950, line: -3,  aggression: 0.90 },
+  { name: 'CINDER PIP',   color: '#ff9e2c', accent: '#ffe5bd', tier: 'PRO',    skill: 0.880, line:  9,  aggression: 0.65 },
+  { name: 'MIRA GLASS',   color: '#49b8ff', accent: '#d8f2ff', tier: 'PRO',    skill: 0.860, line: -10, aggression: 0.55 },
+  { name: 'TALA BRINE',   color: '#b9e645', accent: '#f0ffc2', tier: 'PRO',    skill: 0.845, line:  2,  aggression: 0.70 },
+  { name: 'DOT COMET',    color: '#ff89c7', accent: '#ffe0f1', tier: 'ROOKIE', skill: 0.770, line: -12, aggression: 0.40 },
+  { name: 'ORIN SAND',    color: '#c99563', accent: '#f5dfc4', tier: 'ROOKIE', skill: 0.750, line:  12, aggression: 0.35 },
+  { name: 'BOLT FINCH',   color: '#93a9c8', accent: '#e6eef8', tier: 'ROOKIE', skill: 0.730, line: -4,  aggression: 0.50 },
 ];
 
 // Each circuit is a closed Catmull-Rom loop. Shortcut chords and boost pads are
@@ -89,54 +89,11 @@ export const TRACKS = [
       scenery: '#16474d', accent: '#7be3e0',
     },
   },
-  {
-    id: 'aurora',
-    name: 'AURORA RIDGE',
-    subtitle: 'Violet highlands · prism cut shortcut',
-    width: 54,
-    startFrac: 0.045,
-    points: [
-      [186, 232], [300, 126], [540, 110], [790, 128], [1044, 142],
-      [1138, 258], [1084, 400], [900, 466], [760, 360], [620, 470],
-      [600, 580], [460, 606], [250, 578], [128, 468], [138, 330],
-    ],
-    shortcut: {
-      name: 'PRISM CUT',
-      from: 0.500, to: 0.700,
-      via: [[880, 540], [740, 530]],
-      width: 34,
-    },
-    boostPads: [
-      { frac: 0.175, line: 0 }, { frac: 0.345, line: -10 },
-      { frac: 0.505, line: 10 }, { frac: 0.680, line: -8 },
-      { frac: 0.855, line: 0 },
-    ],
-    itemRows: [0.100, 0.255, 0.410, 0.565, 0.725, 0.890],
-    palette: {
-      ground: '#3b3261', ground2: '#4a3f78', sand: '#8d7fc4',
-      water: '#1b1c46', waterLight: '#4b58b5',
-      road: '#23243c', roadEdge: '#ece7ff', kerbA: '#c565ff', kerbB: '#f6eeff',
-      dash: '#ffd24a', bgTop: '#110e2d', bgBottom: '#6b4096',
-      scenery: '#2b2550', accent: '#c98cff',
-    },
-  },
 ];
 
-// Pickup items: BOOST / SHIELD / SLOW TRAP are the three core tiles shown on the road,
-// plus SPARK as an offensive bonus. Every road tile displays the exact item it grants.
 export const ITEMS = {
   TURBO:  { label: 'TURBO',  color: '#ffd24a', glyph: '>>', desc: 'instant boost' },
-  SHIELD: { label: 'SHIELD', color: '#5de6ff', glyph: '◇', desc: 'block the next hit' },
-  OIL:    { label: 'SLOW TRAP', color: '#ff8a3d', glyph: '▼', desc: 'drop a slowdown slick' },
   SPARK:  { label: 'SPARK',  color: '#ff5d7a', glyph: '⚡', desc: 'spin out the kart ahead' },
+  OIL:    { label: 'OIL',    color: '#9b6cff', glyph: '●', desc: 'drop an oil slick' },
+  SHIELD: { label: 'SHIELD', color: '#5de6ff', glyph: '◇', desc: 'block the next hit' },
 };
-
-// Deterministic tile layout per row: every lane is visibly labelled with its item.
-export const TILE_PATTERNS = [
-  ['TURBO', 'SHIELD', 'OIL'],
-  ['SPARK', 'TURBO', 'OIL'],
-  ['SHIELD', 'OIL', 'TURBO'],
-  ['OIL', 'TURBO', 'SHIELD'],
-  ['TURBO', 'OIL', 'SPARK'],
-  ['SHIELD', 'TURBO', 'OIL'],
-];

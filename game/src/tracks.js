@@ -1,5 +1,5 @@
 // tracks.js — spline geometry, arc-length projection, shortcuts, boost pads, item rows and grid slots.
-import { KART_COUNT, TILE_PATTERNS } from './config.js';
+import { KART_COUNT } from './config.js';
 
 function catmull(p0, p1, p2, p3, t) {
   const t2 = t * t, t3 = t2 * t;
@@ -145,25 +145,19 @@ export function buildTrack(spec) {
     track.boostPads.push({ x: p.x, y: p.y, tx: p.tx, ty: p.ty, cooldown: 0 });
   }
 
-  // Visible item tile rows: three labelled pickup tiles across the road at each row.
-  // Each lane grants the exact item drawn on it (BOOST / SHIELD / SLOW TRAP / SPARK),
-  // so both the player and the rival AI can read the road and pick a lane.
-  spec.itemRows.forEach((frac, row) => {
+  // Item crate rows: three crates across the road at each row.
+  for (const frac of spec.itemRows) {
     const c = pointAt(frac * length);
-    const pattern = TILE_PATTERNS[row % TILE_PATTERNS.length];
-    [-17, 0, 17].forEach((lat, lane) => {
+    for (const lat of [-17, 0, 17]) {
       track.itemBoxes.push({
         x: c.x + c.nx * lat, y: c.y + c.ny * lat,
-        s: frac * length, lat, row, lane,
-        kind: pattern[lane],
-        active: true, respawn: 0, flash: 0,
-        phase: (frac * 13 + lat) % 6.28,
+        active: true, respawn: 0, phase: (frac * 13 + lat) % 6.28,
       });
-    });
-  });
+    }
+  }
 
   // Deterministic roadside scenery (rocks, palms, lanterns, buoys).
-  let seed = spec.id === 'cinder' ? 1337 : (spec.id === 'tidal' ? 7331 : 24680);
+  let seed = spec.id === 'cinder' ? 1337 : 7331;
   const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   for (let attempt = 0; attempt < 900 && track.scenery.length < 78; attempt++) {
     const x = 40 + rand() * 1200, y = 42 + rand() * 636;

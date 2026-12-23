@@ -4,14 +4,14 @@
 
 # Sunrun Kart Grand Prix
 
-A static, zero-network 2D kart racer built for the [make.fun](https://make.fun) `best-kart-racer-game-20261222-1600` competition. Drift the coast to charge your boost: 3 circuits, 9 rivals with 3 AI roles, 18 visible item tile rows, 3 laps.
+A static, zero-network 2D kart racer built for the [make.fun](https://make.fun) `best-kart-racer-game-20261222-1600` competition. Drift the coast to charge your boost: 2 circuits, 9 rivals, 3 laps.
 
 ## Features
 
-- **Three hand-built circuits** — warm sunset `CINDER COAST` (`DUNE CUT`), teal lantern-lagoon `TIDAL GARDENS` (`CAUSEWAY`), and violet highland `AURORA RIDGE` (`PRISM CUT`).
-- **10 karts, 3 rival tiers, 3 AI roles** — `ACE`, `PRO` and `ROOKIE` drivers with distinct paint schemes, racing lines and cornering skill; `CHS` chasers push to catch up and hunt boost tiles, `BLK` blockers slide across to defend the inside line and drop traps, `ITM` tacticians time their items and hold shields.
+- **Two hand-built circuits** — warm sunset `CINDER COAST` with the `DUNE CUT` shortcut, and teal lantern-lagoon `TIDAL GARDENS` with the `CAUSEWAY` shortcut.
+- **10 karts, 3 rival tiers** — `ACE`, `PRO` and `ROOKIE` drivers with distinct paint schemes, racing lines and cornering skill.
 - **3-stage drift charge** — hold `SHIFT` while steering to build `MINI` → `SUPER` → `ULTRA`, with a visible charge gauge, sparks, floater callouts and a boost surge on release.
-- **Visible item tiles & boost pads** — 18 labelled road tile rows grant the exact item drawn on them: `TURBO` (boost), `SHIELD` (block), `SLOW TRAP` (slowdown slick) and `SPARK` (spinout shot). Each pickup fires a distinct chime, a colour-keyed particle burst, a floater and an item-slot flash.
+- **Items & boost pads** — `TURBO`, `SPARK`, `OIL` and `SHIELD` crates plus chevron boost pads.
 - **Readable HUD** — lap, position, lap time, best lap, whole-track minimap with all 10 karts, drift gauge, item slot and a keybind strip.
 - **Synthesized audio** — 5 core WebAudio sounds (engine, drift squeal, boost whoosh, pickup chime, spinout hit) plus lap and finish stingers.
 

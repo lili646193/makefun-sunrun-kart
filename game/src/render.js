@@ -47,7 +47,7 @@ function drawBackdrop(ctx, track) {
     ctx.fillStyle = p.sand;
     ctx.beginPath(); ctx.ellipse(980, 300, 190, 120, -0.3, 0, 6.28); ctx.fill();
     ctx.beginPath(); ctx.ellipse(340, 270, 115, 70, 0.2, 0, 6.28); ctx.fill();
-  } else if (track.spec.id === 'tidal') {
+  } else {
     // Lantern lagoon: water pool in the centre and along the top-right.
     ctx.fillStyle = p.water;
     ctx.beginPath(); ctx.ellipse(615, 345, 245, 155, 0.08, 0, 6.28); ctx.fill();
@@ -55,23 +55,6 @@ function drawBackdrop(ctx, track) {
     ctx.fillStyle = p.sand;
     ctx.beginPath(); ctx.ellipse(300, 430, 130, 70, -0.2, 0, 6.28); ctx.fill();
     ctx.beginPath(); ctx.ellipse(970, 250, 120, 75, 0.3, 0, 6.28); ctx.fill();
-  } else {
-    // Aurora ridge: midnight lake and glowing violet ridges beneath a sky ribbon.
-    ctx.fillStyle = 'rgba(201,140,255,0.14)';
-    for (let k = 0; k < 3; k++) {
-      ctx.beginPath();
-      ctx.moveTo(42, 120 + k * 34);
-      ctx.bezierCurveTo(340, 60 + k * 28, 720, 190 + k * 24, 1238, 92 + k * 30);
-      ctx.lineTo(1238, 130 + k * 32);
-      ctx.bezierCurveTo(720, 226 + k * 24, 340, 96 + k * 28, 42, 156 + k * 34);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.fillStyle = p.water;
-    ctx.beginPath(); ctx.ellipse(620, 350, 210, 130, -0.10, 0, 6.28); ctx.fill();
-    ctx.strokeStyle = p.waterLight; ctx.lineWidth = 4; ctx.stroke();
-    ctx.fillStyle = p.sand;
-    ctx.beginPath(); ctx.ellipse(250, 320, 105, 62, 0.2, 0, 6.28); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(1000, 490, 120, 70, -0.3, 0, 6.28); ctx.fill();
   }
   // Subtle grid of terrain tiles for a crafted look.
   ctx.strokeStyle = 'rgba(255,255,255,0.045)';
@@ -101,7 +84,7 @@ function drawScenery(ctx, track) {
       ctx.beginPath(); ctx.ellipse(-s.r * 0.25, -s.r * 0.22, s.r * 0.35, s.r * 0.2, 0, 0, 6.28); ctx.fill();
     } else if (s.kind === 1) {
       // Fan palm / reed tuft.
-      ctx.fillStyle = track.spec.id === 'cinder' ? '#2f7a5e' : (track.spec.id === 'aurora' ? '#9a6bff' : '#3da88a');
+      ctx.fillStyle = track.spec.id === 'cinder' ? '#2f7a5e' : '#3da88a';
       for (let k = 0; k < 5; k++) {
         ctx.save(); ctx.rotate(k * 1.256);
         ctx.beginPath(); ctx.ellipse(s.r * 0.55, 0, s.r * 0.65, s.r * 0.22, 0, 0, 6.28); ctx.fill();
@@ -130,7 +113,7 @@ function drawTrackSurface(ctx, track) {
   if (track.shortcut) {
     const line = track.shortcut.line;
     polyStroke(ctx, line, track.shortcut.halfWidth * 2 + 8, 'rgba(0,0,0,0.28)', false);
-    polyStroke(ctx, line, track.shortcut.halfWidth * 2, track.spec.id === 'cinder' ? '#e3aa6b' : (track.spec.id === 'aurora' ? '#8c75c9' : '#6fb5a1'), false);
+    polyStroke(ctx, line, track.shortcut.halfWidth * 2, track.spec.id === 'cinder' ? '#e3aa6b' : '#6fb5a1', false);
     polyStroke(ctx, line, 2.5, 'rgba(255,255,255,0.65)', false);
     ctx.save();
     ctx.setLineDash([9, 9]);
@@ -196,27 +179,23 @@ function drawBoostPads(ctx, track, time) {
 }
 
 function drawItemBoxes(ctx, track, time) {
-  // Each visible road tile shows the actual pickup it grants: BOOST / SHIELD / SLOW TRAP / SPARK.
   for (const b of track.itemBoxes) {
     if (!b.active) continue;
-    const it = ITEMS[b.kind] || ITEMS.TURBO;
-    const bob = Math.sin(time * 3.2 + b.phase) * 2.2;
-    const pulse = 0.6 + 0.4 * Math.sin(time * 5 + b.phase);
+    const bob = Math.sin(time * 3.2 + b.phase) * 2.5;
     ctx.save();
     ctx.translate(b.x, b.y + bob);
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
-    rr(ctx, -13, -10, 26, 26, 6); ctx.fill();
-    ctx.fillStyle = it.color;
-    ctx.globalAlpha = 0.22 + pulse * 0.18 + (b.flash || 0) * 0.5;
-    rr(ctx, -16, -16, 32, 32, 8); ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = it.color;
-    rr(ctx, -12, -12, 24, 24, 5); ctx.fill();
+    ctx.rotate(Math.sin(time * 1.6 + b.phase) * 0.14);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    rr(ctx, -11, -9, 22, 22, 5); ctx.fill();
+    const g = ctx.createLinearGradient(-11, -11, 11, 11);
+    g.addColorStop(0, '#7be3e0'); g.addColorStop(0.5, '#b98cff'); g.addColorStop(1, '#ffd24a');
+    ctx.fillStyle = g;
+    rr(ctx, -11, -11, 22, 22, 5); ctx.fill();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#141a2a';
-    ctx.font = '900 15px "Arial Black", Arial, sans-serif';
+    ctx.fillStyle = '#1a1e30';
+    ctx.font = '900 16px Arial, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(it.glyph, 0, 1);
+    ctx.fillText('?', 0, 1);
     ctx.restore();
   }
 }
@@ -293,12 +272,11 @@ export function drawKart(ctx, kart, time, isPlayer) {
   } else {
     ctx.save();
     ctx.fillStyle = 'rgba(12,17,28,0.72)';
-    rr(ctx, kart.x - 16, kart.y - 31, 32, 12, 4); ctx.fill();
+    rr(ctx, kart.x - 13, kart.y - 31, 26, 12, 4); ctx.fill();
     ctx.fillStyle = kart.color;
     ctx.font = '900 9px Arial, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const roleTag = { CHASE: 'CHS', BLOCK: 'BLK', ITEM: 'ITM' }[kart.role] || kart.rankTier;
-    ctx.fillText(roleTag, kart.x, kart.y - 25);
+    ctx.fillText(kart.rankTier, kart.x, kart.y - 25);
     ctx.restore();
   }
 
@@ -328,13 +306,9 @@ function drawParticles(ctx, particles) {
 function drawProjectilesAndSlicks(ctx, world, time) {
   for (const s of world.slicks) {
     ctx.save();
-    ctx.fillStyle = 'rgba(255,138,61,0.52)';
-    ctx.beginPath(); ctx.ellipse(s.x, s.y, 19, 13, 0, 0, 6.28); ctx.fill();
-    ctx.strokeStyle = '#ffd0a8'; ctx.lineWidth = 1.8; ctx.stroke();
-    ctx.fillStyle = '#fff3e2';
-    ctx.font = '900 13px Arial, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('▼', s.x, s.y + 1);
+    ctx.fillStyle = 'rgba(120,70,210,0.55)';
+    ctx.beginPath(); ctx.ellipse(s.x, s.y, 17, 12, 0, 0, 6.28); ctx.fill();
+    ctx.strokeStyle = '#caa8ff'; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.restore();
   }
   for (const p of world.projectiles) {
@@ -395,10 +369,8 @@ export function renderWorld(ctx, world, opts = {}) {
     ctx.scale(0.86, 0.86);
     ctx.translate(-W / 2, -H / 2);
   } else if (zoom !== 1 && focus) {
-    // Clamp the camera so the zoomed frame never shows past the stage edges.
-    const halfW = W / (2 * zoom), halfH = H / (2 * zoom);
-    const cx = Math.max(halfW, Math.min(W - halfW, focus.x));
-    const cy = Math.max(halfH, Math.min(H - halfH, focus.y));
+    const cx = Math.max(310, Math.min(W - 310, focus.x));
+    const cy = Math.max(210, Math.min(H - 210, focus.y));
     ctx.translate(W / 2, H / 2);
     ctx.scale(zoom, zoom);
     ctx.translate(-cx, -cy);
