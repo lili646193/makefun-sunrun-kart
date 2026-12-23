@@ -1,126 +1,143 @@
-// items.js — visible road item tiles, TURBO / SHIELD / SLOW TRAP / SPARK pickups and effects.
-import { applyBoost, applyHit, applySlow } from './physics.js';
-import { ITEMS } from './config.js';
+// Visible item tiles, deterministic roll, and the four items: TURBO, SHIELD, OIL (slow slick), SPARK.
+import { ITEMS, TILE_RESPAWN } from './config.js';
+import { applyBoost, applySlow, applyHit } from './physics.js';
 
-const TYPES = Object.keys(ITEMS);
+const ITEM_KEYS = Object.keys(ITEMS);
 
-// Fallback weighted roulette, ordered to match ITEMS (TURBO, SHIELD, OIL, SPARK).
-export function rollItem(rank, rand) {
-  const weights = rank <= 3
-    ? [0.18, 0.32, 0.34, 0.16]
-    : rank <= 6
-      ? [0.28, 0.22, 0.24, 0.26]
-      : [0.38, 0.12, 0.16, 0.34];
-  const r = rand();
-  let acc = 0;
-  for (let i = 0; i < TYPES.length; i++) {
-    acc += weights[i];
-    if (r <= acc) return TYPES[i];
-  }
-  return 'TURBO';
+export function rollItem(seed = 0) {
+  // Deterministic selection from a 32-bit seed; used for item tests and fallback rolls.
+  let a = (seed >>> 0) || 1;
+  a = (Math.imul(a, 1664525) + 1013904223) >>> 0;
+  return ITEM_KEYS[a % ITEM_KEYS.length];
 }
 
-export function useItem(kart, world) {
-  if (!kart.item || kart.spin > 0 || kart.finished) return false;
+export function useItem(world, kart, fx = () => {}) {
+  if (!kart.item || kart.finished) return false;
   const kind = kart.item;
   kart.item = null;
-  const fx = world.fx;
+  const track = world.track;
 
   if (kind === 'TURBO') {
-    applyBoost(kart, 1.15, 1.50, fx);
-    fx.itemUse(kart, kind);
+    applyBoost(kart, 1.15, 1.50);
   } else if (kind === 'SHIELD') {
     kart.shield = 6.5;
-    fx.itemUse(kart, kind);
   } else if (kind === 'OIL') {
-    // SLOW TRAP: a visible slick that drags any rival's speed down for 2.6s.
+    const bx = kart.x - Math.cos(kart.velAngle) * 30;
+    const by = kart.y - Math.sin(kart.velAngle) * 30;
+    const p = track.project(bx, by, kart.s);
     world.slicks.push({
-      x: kart.x - Math.cos(kart.angle) * 28,
-      y: kart.y - Math.sin(kart.angle) * 28,
-      owner: kart, life: 9.0, age: 0, kind: 'OIL',
+      id: ++world.entitySeq, owner: kart.id, x: bx, y: by,
+      s: p.s, lat: p.lat, life: 20, armed: 0.25,
     });
-    fx.itemUse(kart, kind);
   } else if (kind === 'SPARK') {
-    let target = null, best = 340;
-    for (const o of world.karts) {
-      if (o === kart || o.finished) continue;
-      const gap = o.progress - kart.progress;
-      if (gap > 0 && gap < best) { best = gap; target = o; }
+    let target = null;
+    let best = Infinity;
+    for (const other of world.karts) {
+      if (other.id === kart.id || other.finished) continue;
+      const gap = track.forwardGap(kart.s, other.s);
+      if (gap > 5 && gap < 560 && gap < best) { best = gap; target = other; }
+    }
+    if (!target) {
+      for (const other of world.karts) {
+        if (other.id === kart.id || other.finished) continue;
+        const gap = track.forwardGap(kart.s, other.s);
+        if (gap < best) { best = gap; target = other; }
+      }
     }
     world.projectiles.push({
-      x: kart.x + Math.cos(kart.angle) * 24,
-      y: kart.y + Math.sin(kart.angle) * 24,
-      angle: kart.angle,
-      owner: kart, target, life: 2.4,
+      id: ++world.entitySeq, owner: kart.id, targetId: target ? target.id : -1,
+      x: kart.x + Math.cos(kart.velAngle) * 24, y: kart.y + Math.sin(kart.velAngle) * 24,
+      s: kart.s, lat: kart.lat, angle: kart.velAngle, speed: 630, life: 4.5,
     });
-    fx.itemUse(kart, kind);
   }
+  fx('itemUse', { kart, kind });
   return true;
 }
 
-export function updateItems(world, dt) {
-  const { track, karts, fx } = world;
+export function updateItems(world, dt, fx = () => {}) {
+  const track = world.track;
+  world.itemFlash = Math.max(0, world.itemFlash - dt);
 
-  // Visible item tiles: pick up the exact kind printed on the tile, then respawn.
   for (const box of track.itemBoxes) {
     if (!box.active) {
       box.respawn -= dt;
-      if (box.respawn <= 0) { box.active = true; box.flash = 0.35; }
+      if (box.respawn <= 0) {
+        box.active = true;
+        box.respawn = 0;
+        box.flash = 0.65;
+        fx('tileRespawn', { box });
+      }
+    } else if (box.flash > 0) {
+      box.flash = Math.max(0, box.flash - dt);
+    }
+    if (!box.active) continue;
+    for (const kart of world.karts) {
+      if (kart.finished || kart.pickupCooldown > 0 || kart.item) continue;
+      if (Math.hypot(kart.x - box.x, kart.y - box.y) < 23) {
+        kart.item = box.kind; // The tile shows exactly what you get.
+        kart.pickupCooldown = 0.4;
+        box.active = false;
+        box.respawn = TILE_RESPAWN;
+        box.flash = 0.8;
+        world.itemFlash = kart.isPlayer ? 0.85 : world.itemFlash;
+        fx('pickup', { kart, box, kind: box.kind });
+        break;
+      }
+    }
+  }
+
+  // Orange slowdown slicks: 2.6s slow, never spinout.
+  for (let i = world.slicks.length - 1; i >= 0; i--) {
+    const slick = world.slicks[i];
+    slick.life -= dt;
+    slick.armed -= dt;
+    if (slick.life <= 0) { world.slicks.splice(i, 1); continue; }
+    if (slick.armed > 0) continue;
+    for (const kart of world.karts) {
+      if (kart.id === slick.owner || kart.finished || kart.onShortcut) continue;
+      if (Math.hypot(kart.x - slick.x, kart.y - slick.y) < 23) {
+        applySlow(kart, 2.6);
+        slick.life = 0;
+        fx('slowHit', { kart, slick });
+        break;
+      }
+    }
+  }
+
+  // Red homing SPARK bolts: spinout on hit, consumed by shield.
+  for (let i = world.projectiles.length - 1; i >= 0; i--) {
+    const bolt = world.projectiles[i];
+    bolt.life -= dt;
+    let target = world.karts[bolt.targetId];
+    if (!target || target.finished) {
+      target = null;
+      for (const k of world.karts) if (k.id !== bolt.owner && !k.finished) { target = k; bolt.targetId = k.id; break; }
+    }
+    if (bolt.life <= 0 || !target) { world.projectiles.splice(i, 1); continue; }
+    const dx = target.x - bolt.x, dy = target.y - bolt.y;
+    const d = Math.hypot(dx, dy) || 1;
+    bolt.angle = Math.atan2(dy, dx);
+    const step = Math.min(bolt.speed * dt, d);
+    bolt.x += (dx / d) * step;
+    bolt.y += (dy / d) * step;
+    const pj = track.project(bolt.x, bolt.y, bolt.s);
+    bolt.s = pj.s; bolt.lat = pj.lat;
+    if (d < 26) {
+      const res = applyHit(target);
+      bolt.life = 0;
+      fx(res === 'shield' ? 'shieldBreak' : 'hit', { kart: target, bolt });
+      world.projectiles.splice(i, 1);
       continue;
     }
-    box.flash = Math.max(0, box.flash - dt);
-    for (const k of karts) {
-      if (k.item || k.finished) continue;
-      if ((k.x - box.x) ** 2 + (k.y - box.y) ** 2 < 22 ** 2) {
-        k.item = box.kind || rollItem(1, world.rand);
-        box.active = false;
-        box.respawn = 4.5;
-        fx.pickup(k, k.item, box);
+    for (const other of world.karts) {
+      if (other.id === bolt.owner || other.id === target.id || other.finished) continue;
+      if (Math.hypot(other.x - bolt.x, other.y - bolt.y) < 22) {
+        const res = applyHit(other);
+        bolt.life = 0;
+        fx(res === 'shield' ? 'shieldBreak' : 'hit', { kart: other, bolt });
         break;
       }
     }
-  }
-
-  // Spark projectiles: curve toward the nearest kart ahead, spin out on contact.
-  for (let i = world.projectiles.length - 1; i >= 0; i--) {
-    const p = world.projectiles[i];
-    p.life -= dt;
-    if (p.target && !p.target.finished) {
-      const want = Math.atan2(p.target.y - p.y, p.target.x - p.x);
-      let diff = want - p.angle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      p.angle += Math.max(-3.4 * dt, Math.min(3.4 * dt, diff));
-    }
-    p.x += Math.cos(p.angle) * 430 * dt;
-    p.y += Math.sin(p.angle) * 430 * dt;
-    fx.sparkTrail(p);
-    let hit = p.life <= 0;
-    if (!hit) {
-      for (const k of karts) {
-        if (k === p.owner || k.finished) continue;
-        if ((k.x - p.x) ** 2 + (k.y - p.y) ** 2 < 20 ** 2) {
-          applyHit(k, fx);
-          hit = true;
-          break;
-        }
-      }
-    }
-    if (hit) world.projectiles.splice(i, 1);
-  }
-
-  // Slow-trap slicks: drag speed down instead of a full spinout; a shield still blocks.
-  for (let i = world.slicks.length - 1; i >= 0; i--) {
-    const s = world.slicks[i];
-    s.life -= dt; s.age += dt;
-    if (s.life <= 0) { world.slicks.splice(i, 1); continue; }
-    for (const k of karts) {
-      if (k.finished || (k === s.owner && s.age < 0.9)) continue;
-      if ((k.x - s.x) ** 2 + (k.y - s.y) ** 2 < 20 ** 2) {
-        applySlow(k, fx);
-        world.slicks.splice(i, 1);
-        break;
-      }
-    }
+    if (bolt.life <= 0) world.projectiles.splice(i, 1);
   }
 }

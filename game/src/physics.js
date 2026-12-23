@@ -1,260 +1,284 @@
-// physics.js — fixed-step kart dynamics, drift charge, boost surges, spinouts and collisions.
-import { STEP, DRIFT_FULL, DRIFT_MARKS } from './config.js';
+// Kart creation, grid snap, drift charge, boost/slow/hit, lap counting, soft fence, collisions.
+import {
+  LAPS, RIVALS, PLAYER_NAME, PLAYER_COLOR, PLAYER_ACCENT, DRIFT_FULL, DRIFT_MARKS,
+  DRIFT_BOOSTS, clamp, wrap01,
+} from './config.js';
 
-export const DRIFT_TIERS = [
-  { name: '',       color: '#ffffff', boost: 0,    power: 1 },
-  { name: 'MINI',   color: '#62d8ff', boost: 0.55, power: 1.30 },
-  { name: 'SUPER',  color: '#ffb83c', boost: 1.00, power: 1.46 },
-  { name: 'ULTRA',  color: '#ff4df0', boost: 1.55, power: 1.68 },
-];
+const BASE_SPEED = 440;
+const ACCEL = 340;
+const BRAKE = 560;
+const COAST = 110;
 
-export function createKart(spec, slot, track, gridIndex) {
+const angleDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+
+function driftTierOf(charge) {
+  if (charge >= DRIFT_FULL) return 3;
+  if (charge >= DRIFT_MARKS[1]) return 2;
+  if (charge >= DRIFT_MARKS[0]) return 1;
+  return 0;
+}
+
+export function createKart(index, track) {
+  // Map gridOrder: slot 6 -> player, all other slots -> RIVALS[slot<6 ? slot : slot-1].
+  let gridSlot = 6;
+  if (index > 0) {
+    const rivalIdx = index - 1;
+    gridSlot = rivalIdx < 6 ? rivalIdx : rivalIdx + 1;
+  }
+  const g = track.grid[gridSlot];
+  const src = index === 0
+    ? { name: PLAYER_NAME, color: PLAYER_COLOR, accent: PLAYER_ACCENT, tier: 'PLAYER', role: 'PLAYER', tag: 'YOU', pace: 1, line: 0, agg: 0 }
+    : RIVALS[index - 1];
   return {
-    ...spec,
-    rankTier: spec.tier,
-    slot, gridIndex,
-    x: slot.x, y: slot.y, angle: slot.angle,
-    vx: 0, vy: 0, speed: 0,
-    steer: 0, throttle: 0,
-    driftHeld: false, drifting: false, driftDir: 0,
-    charge: 0, tier: 0,
-    boost: 0, boostPower: 1, padCooldown: 0,
-    spin: 0, invuln: 0, shield: 0, slow: 0,
-    item: null,
-    idx: 0, s: 0, prevS: 0, progress: 0, lap: 1,
-    onShortcut: false, offroad: false,
-    finished: false, finishTime: null,
-    lapStart: 0, bestLap: null, lastLap: null,
-    aiPhase: gridIndex * 1.37, aiItemTimer: 1.5 + gridIndex * 0.25,
-    wheelPhase: 0,
+    id: index,
+    name: src.name, color: src.color, accent: src.accent,
+    isPlayer: index === 0, tier: src.tier, role: src.role, tag: src.tag,
+    pace: src.pace, line: src.line, agg: src.agg,
+    gridSlot: g.slot,
+    x: g.x, y: g.y, angle: g.angle, velAngle: g.angle, speed: 0,
+    s: g.s, f: wrap01(g.s / track.L), lat: g.lat, idx: 0,
+    onShortcut: false, scProg: 0, virtualS: g.s,
+    distance: g.s - track.startS,
+    lap: 1, lapStart: 0, lastLap: 0, bestLap: 0, finished: false, finishTime: 0, place: g.slot + 1,
+    driftCharge: 0, driftTier: 0, drifting: false, driftDir: 0, wasDrifting: false,
+    boost: 0, boostMult: 1, slow: 0, shield: 0, spin: 0, item: null,
+    padCooldown: 0, hitCooldown: 0, pickupCooldown: 0,
+    aiSC: false, aiSCLap: -1, aiTargetLat: src.line, aiCool: 0, aiUse: 0, aiWander: 0,
+    wheelSpin: 0, slip: 0,
   };
 }
 
-export function snapKartToTrack(kart, track) {
-  const pr = track.project(kart.x, kart.y);
-  kart.idx = pr.idx;
-  kart.s = pr.s;
-  kart.prevS = pr.s;
-  let d = pr.s - track.startS;
-  if (d > track.length / 2) d -= track.length;
-  if (d < -track.length / 2) d += track.length;
-  kart.progress = d;
-  kart.lap = Math.max(1, Math.floor(kart.progress / track.length) + 1);
+export function snapKartToTrack(kart, track, s, lat = 0) {
+  const p = track.pointAt(s);
+  kart.s = track.wrapS(s);
+  kart.f = wrap01(kart.s / track.L);
+  kart.lat = lat;
+  kart.x = p.x + p.nx * lat;
+  kart.y = p.y + p.ny * lat;
+  kart.angle = Math.atan2(p.ty, p.tx);
+  kart.velAngle = kart.angle;
+  kart.idx = Math.floor(kart.f * track.main.samples.length);
+  kart.onShortcut = false;
+  kart.scProg = 0;
+  kart.virtualS = kart.s;
 }
 
-export function applyBoost(kart, duration, power, fx) {
-  if (duration <= 0) return;
-  kart.boost = Math.max(kart.boost, duration);
-  kart.boostPower = Math.max(kart.boostPower, power);
-  if (fx) fx.boost(kart, power);
+export function applyBoost(kart, seconds, mult = 1.45) {
+  kart.boost = Math.max(kart.boost, seconds);
+  kart.boostMult = Math.max(kart.boostMult, mult);
+  kart.slow = 0;
 }
 
-export function applySlow(kart, fx) {
-  if (kart.invuln > 0 || kart.finished) return false;
+export function applySlow(kart, seconds) {
+  kart.slow = Math.max(kart.slow, seconds);
+  kart.boost = 0;
+  kart.boostMult = 1;
+}
+
+export function applyHit(kart) {
   if (kart.shield > 0) {
     kart.shield = 0;
-    kart.invuln = 0.6;
-    if (fx) fx.shieldBreak(kart);
-    return false;
+    return 'shield';
   }
-  kart.slow = Math.max(kart.slow, 2.6);
-  kart.speed *= 0.62;
-  kart.vx *= 0.62;
-  kart.vy *= 0.62;
-  if (fx) fx.slowHit(kart);
-  return true;
-}
-
-export function applyHit(kart, fx) {
-  if (kart.invuln > 0 || kart.finished) return false;
-  if (kart.shield > 0) {
-    kart.shield = 0;
-    kart.invuln = 0.6;
-    if (fx) fx.shieldBreak(kart);
-    return false;
-  }
-  kart.spin = 0.85;
-  kart.invuln = 1.5;
+  kart.spin = 1.15;
   kart.speed *= 0.32;
-  kart.vx *= 0.32;
-  kart.vy *= 0.32;
-  kart.charge = 0;
-  kart.tier = 0;
+  kart.driftCharge = 0;
+  kart.driftTier = 0;
   kart.drifting = false;
-  if (fx) fx.spinout(kart);
-  return true;
+  kart.boost = 0;
+  return 'hit';
 }
 
-export function stepKart(kart, input, track, dt, fx, raceTime) {
-  const L = track.length;
+export function stepKart(kart, input, track, dt, world, fx = () => {}) {
+  const L = track.L;
+  const half = track.cfg.width * 0.5;
   kart.padCooldown = Math.max(0, kart.padCooldown - dt);
-  kart.invuln = Math.max(0, kart.invuln - dt);
-  kart.shield = Math.max(0, kart.shield - dt);
-  kart.boost = Math.max(0, kart.boost - dt);
-  kart.slow = Math.max(0, kart.slow - dt);
-  if (kart.boost === 0) kart.boostPower = 1;
-
-  const pr = track.project(kart.x, kart.y, kart.idx);
-  kart.idx = pr.idx;
-  kart.s = pr.s;
-  const sc = track.distToShortcut(kart.x, kart.y);
-  const onSC = track.shortcut && sc.dist < track.shortcut.halfWidth + 4;
-  kart.onShortcut = !!onSC;
-  const roadDist = Math.min(pr.dist, onSC ? sc.dist : Infinity);
-  kart.offroad = roadDist > track.halfWidth - 2 && !onSC;
-
-  // Signed arc progress (handles the start/finish wrap smoothly).
-  let d = pr.s - kart.prevS;
-  if (d > L / 2) d -= L;
-  if (d < -L / 2) d += L;
-  kart.progress += d;
-  kart.prevS = pr.s;
-  const newLap = Math.floor(kart.progress / L) + 1;
-  if (newLap > kart.lap && newLap <= 3 && !kart.finished) {
-    kart.lap = newLap;
-    kart.lastLap = raceTime - kart.lapStart;
-    if (kart.bestLap === null || kart.lastLap < kart.bestLap) kart.bestLap = kart.lastLap;
-    kart.lapStart = raceTime;
-    if (fx) fx.lap(kart, newLap);
+  kart.hitCooldown = Math.max(0, kart.hitCooldown - dt);
+  kart.pickupCooldown = Math.max(0, kart.pickupCooldown - dt);
+  if (kart.shield > 0) kart.shield = Math.max(0, kart.shield - dt);
+  if (kart.slow > 0) kart.slow = Math.max(0, kart.slow - dt);
+  if (kart.boost > 0) {
+    kart.boost = Math.max(0, kart.boost - dt);
+    if (kart.boost === 0) kart.boostMult = 1;
   }
-  if (kart.progress >= 3 * L && !kart.finished) {
-    kart.finished = true;
-    kart.finishTime = raceTime;
-    if (fx) fx.finish(kart);
-  }
+  if (kart.spin > 0) kart.spin = Math.max(0, kart.spin - dt);
 
-  if (kart.spin > 0) {
-    kart.spin = Math.max(0, kart.spin - dt);
-    kart.angle += dt * 14.5;
-    kart.vx *= 0.965;
-    kart.vy *= 0.965;
-    kart.x += kart.vx * dt;
-    kart.y += kart.vy * dt;
-    kart.speed = Math.hypot(kart.vx, kart.vy);
-    return;
-  }
+  const gas = kart.finished ? 0 : (input.gas || 0);
+  const brake = kart.finished ? 0.35 : (input.brake || 0);
+  const steer = kart.finished ? 0 : clamp(input.steer || 0, -1, 1);
+  const driftKey = !kart.finished && !!input.drift;
 
-  const steer = Math.max(-1, Math.min(1, input.steer || 0));
-  const throttle = Math.max(-1, Math.min(1, input.throttle || 0));
-  kart.steer = steer;
-  kart.throttle = throttle;
+  let maxSpeed = BASE_SPEED * (kart.isPlayer ? 1 : kart.pace);
+  if (kart.boost > 0) maxSpeed *= kart.boostMult;
+  if (kart.slow > 0) maxSpeed *= 0.56;
+  if (kart.spin > 0) maxSpeed *= 0.35;
+  if (Math.abs(kart.lat) > half - 5 && !kart.onShortcut) maxSpeed *= 0.62;
+  if (kart.onShortcut) maxSpeed *= 0.96;
 
-  const baseMax = 258 * (kart.isPlayer ? 1 : (0.74 + kart.skill * 0.26));
-  const boostMult = kart.boost > 0 ? kart.boostPower : 1;
-  const surfaceMult = kart.offroad ? 0.70 : (kart.onShortcut ? 1.04 : 1);
-  const slowMult = kart.slow > 0 ? 0.56 : 1;
-  const maxSpeed = baseMax * boostMult * surfaceMult * slowMult;
+  if (gas > 0) kart.speed += ACCEL * gas * dt;
+  else if (brake > 0) kart.speed -= BRAKE * brake * dt;
+  else kart.speed -= COAST * dt;
+  if (kart.spin > 0) kart.speed -= 140 * dt;
+  kart.speed = clamp(kart.speed, kart.spin > 0 ? -30 : -90, maxSpeed);
 
-  // Drift: hold SHIFT while steering at speed to slide and fill the charge gauge.
-  const canDrift = input.drift && Math.abs(steer) > 0.18 && kart.speed > 90 &&
-    (kart.drifting ? pr.dist < track.halfWidth + 22 : !kart.offroad);
+  // Steering and 3-tier drift charge.
+  const speedFactor = clamp(Math.abs(kart.speed) / 150, 0.2, 1.05);
+  const canDrift = driftKey && kart.speed > 170 && kart.spin <= 0;
   if (canDrift) {
-    if (!kart.drifting) { kart.drifting = true; kart.driftDir = Math.sign(steer); kart.charge = 0; }
-    kart.charge += dt * (1.24 + 0.34 * Math.abs(steer));
-    const nextTier = kart.charge >= DRIFT_FULL ? 3 : (kart.charge >= DRIFT_MARKS[1] ? 2 : (kart.charge >= DRIFT_MARKS[0] ? 1 : 0));
-    if (nextTier > kart.tier && fx) fx.driftTier(kart, nextTier);
-    kart.tier = nextTier;
-    if (fx && (fx && fx.rand ? fx.rand() : 0.5) < 0.75) fx.driftSpark(kart);
-  } else if (kart.drifting) {
-    if (kart.tier > 0) {
-      const d = DRIFT_TIERS[kart.tier];
-      kart.charge = 0;
-      kart.tier = 0;
-      applyBoost(kart, d.boost, d.power, fx);
-      if (fx) fx.driftRelease(kart, d);
+    if (!kart.drifting) {
+      kart.drifting = true;
+      kart.driftDir = steer !== 0 ? Math.sign(steer) : (kart.lat >= 0 ? 1 : -1);
     }
-    kart.drifting = false;
-    kart.charge = 0;
+    const dSteer = steer !== 0 ? Math.sign(steer) : kart.driftDir;
+    kart.angle += (dSteer * 3.25 + kart.driftDir * 0.42) * speedFactor * dt;
+    kart.driftCharge = Math.min(DRIFT_FULL, kart.driftCharge + dt * (0.78 + 0.30 * Math.abs(steer)));
+    const nt = driftTierOf(kart.driftCharge);
+    if (nt > kart.driftTier) {
+      kart.driftTier = nt;
+      fx('driftTier', { kart, tier: nt });
+    }
+  } else {
+    if (kart.drifting) {
+      if (kart.driftTier > 0) {
+        const b = DRIFT_BOOSTS[kart.driftTier];
+        applyBoost(kart, b.boost, b.mult);
+        fx('driftRelease', { kart, tier: kart.driftTier, label: b.label });
+      }
+      kart.drifting = false;
+      kart.driftCharge = 0;
+      kart.driftTier = 0;
+      kart.driftDir = 0;
+    }
+    kart.angle += steer * 2.45 * speedFactor * dt * (kart.speed >= 0 ? 1 : -1);
+  }
+  if (kart.spin > 0) kart.angle += 9.5 * dt;
+
+  // Velocity heading lags visual heading, producing a visible drift slip angle.
+  const lag = kart.drifting ? 1.9 : 6.0;
+  kart.velAngle += angleDiff(kart.velAngle, kart.angle) * (1 - Math.exp(-lag * dt));
+  kart.slip = angleDiff(kart.velAngle, kart.angle);
+  kart.x += Math.cos(kart.velAngle) * kart.speed * dt;
+  kart.y += Math.sin(kart.velAngle) * kart.speed * dt;
+  kart.wheelSpin += kart.speed * dt * 0.08;
+
+  const prevVirtual = kart.virtualS;
+  if (kart.onShortcut) {
+    const sc = track.shortcut;
+    const sp = sc.project(kart.x, kart.y, kart.scProg);
+    kart.scProg = sp.s;
+    const scHalf = sc.width * 0.5;
+    if (Math.abs(sp.lat) > scHalf + 16) {
+      const clamped = clamp(sp.lat, -scHalf - 16, scHalf + 16);
+      kart.x = sp.x + sp.nx * clamped;
+      kart.y = sp.y + sp.ny * clamped;
+      kart.speed = Math.min(kart.speed, 210);
+      kart.velAngle += angleDiff(kart.velAngle, Math.atan2(sp.ty, sp.tx)) * 0.25;
+    }
+    kart.virtualS = sc.startS + clamp(sp.s / sc.length, 0, 1) * sc.virtualSpan;
+    if (sp.s >= sc.length - 8 || sp.f > 0.975) {
+      kart.onShortcut = false;
+      const p = track.pointAt(sc.endS);
+      kart.x = p.x; kart.y = p.y;
+      kart.s = sc.endS;
+      kart.angle = Math.atan2(p.ty, p.tx);
+      kart.velAngle = kart.angle;
+      kart.lat = 0;
+      kart.virtualS = sc.endS;
+      fx('shortcutExit', { kart });
+    }
+  } else {
+    const pj = track.project(kart.x, kart.y, kart.s);
+    const roadHalf = track.cfg.width * 0.5;
+    const fence = roadHalf + 24;
+    if (Math.abs(pj.lat) > fence) {
+      const clamped = clamp(pj.lat, -fence, fence);
+      kart.x = pj.x + pj.nx * clamped;
+      kart.y = pj.y + pj.ny * clamped;
+      kart.speed = Math.min(kart.speed, 210);
+      kart.velAngle += angleDiff(kart.velAngle, Math.atan2(pj.ty, pj.tx)) * 0.25;
+      if (kart.isPlayer && Math.abs(pj.lat) > fence + 1) fx('fence', { kart });
+    }
+    const proj = track.project(kart.x, kart.y, pj.s);
+    kart.s = proj.s;
+    kart.f = proj.f;
+    kart.lat = proj.lat;
+    kart.idx = proj.idx;
+    kart.virtualS = proj.s;
+
+    // Shortcut entry: near the cut's mouth, heading into the cut.
+    const sc = track.shortcut;
+    const gapToEntry = track.forwardGap(kart.s, sc.startS);
+    const dEntry = Math.hypot(kart.x - sc.entry.x, kart.y - sc.entry.y);
+    const wantCut = kart.isPlayer || kart.aiSC;
+    if (wantCut && kart.speed > 110 && dEntry < 48 && (gapToEntry < 65 || gapToEntry > L - 45)) {
+      const sp = sc.project(kart.x, kart.y);
+      if (sp.s < 55 && sp.s > -20) {
+        kart.onShortcut = true;
+        kart.scProg = Math.max(0, sp.s);
+        kart.virtualS = sc.startS + (kart.scProg / sc.length) * sc.virtualSpan;
+        fx('shortcutEnter', { kart });
+      }
+    }
   }
 
-  const speedFactor = Math.min(1, 0.35 + kart.speed / 170);
-  const turnRate = (kart.drifting ? 1.60 : 2.30) * speedFactor;
-  const driftBias = kart.drifting ? kart.driftDir * 0.12 : 0;
-  kart.angle += (steer + driftBias) * turnRate * dt;
-
-  // Gentle corner assist when the player lets go of steering, like a real kart's caster.
-  if (Math.abs(steer) < 0.08 && !kart.drifting && kart.speed > 40) {
-    let diff = Math.atan2(pr.p.ty, pr.p.tx) - kart.angle;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    kart.angle += Math.max(-1.15 * dt, Math.min(1.15 * dt, diff * 1.45 * dt));
-  }
-
-  const cos = Math.cos(kart.angle), sin = Math.sin(kart.angle);
-  const accel = (throttle >= 0 ? 380 * throttle : 260 * throttle) * (kart.slow > 0 ? 0.62 : 1);
-  kart.vx += cos * accel * dt;
-  kart.vy += sin * accel * dt;
-
-  // Grip: strong normally, loose while drifting so the kart visibly slides.
-  const grip = kart.drifting ? 0.972 : (kart.offroad ? 0.90 : 0.80);
-  const vx = kart.vx * grip + cos * kart.speed * (1 - grip);
-  const vy = kart.vy * grip + sin * kart.speed * (1 - grip);
-  kart.vx = vx; kart.vy = vy;
-
-  const sp = Math.hypot(kart.vx, kart.vy);
-  if (sp > maxSpeed) {
-    kart.vx = kart.vx / sp * maxSpeed;
-    kart.vy = kart.vy / sp * maxSpeed;
-  }
-  if (throttle === 0 && !kart.drifting) {
-    kart.vx *= 0.992; kart.vy *= 0.992;
-  }
-  kart.x += kart.vx * dt;
-  kart.y += kart.vy * dt;
-  kart.speed = Math.hypot(kart.vx, kart.vy);
-  kart.wheelPhase += kart.speed * dt * 0.06;
+  let delta = track.forwardGap(prevVirtual, kart.virtualS);
+  if (delta > L * 0.35) delta = 0; // guard against wrap jitter or backward travel
+  kart.distance += delta;
+  kart.f = wrap01(kart.virtualS / L);
 
   // Boost pads.
-  if (kart.padCooldown <= 0) {
+  if (kart.padCooldown <= 0 && kart.speed > 60) {
     for (const pad of track.boostPads) {
-      if ((kart.x - pad.x) ** 2 + (kart.y - pad.y) ** 2 < 23 ** 2) {
-        kart.padCooldown = 0.75;
-        applyBoost(kart, 0.95, 1.42, fx);
-        if (fx) fx.pad(kart);
+      if (pad.shortcut !== kart.onShortcut) continue;
+      if (Math.hypot(kart.x - pad.x, kart.y - pad.y) < 24) {
+        applyBoost(kart, 0.85, 1.45);
+        kart.padCooldown = 0.65;
+        fx('boostPad', { kart, pad });
         break;
       }
     }
   }
 
-  // Soft fence follows whichever surface (main road or shortcut) the kart is on.
-  const after = track.project(kart.x, kart.y, kart.idx);
-  const scAfter = track.shortcut ? track.distToShortcut(kart.x, kart.y) : null;
-  const mainOver = after.dist - (track.halfWidth + 44);
-  const scOver = scAfter ? scAfter.dist - (track.shortcut.halfWidth + 44) : Infinity;
-  if (mainOver > 0 && scOver > 0) {
-    const useSc = scOver < mainOver;
-    const p = useSc ? scAfter.p : after.p;
-    const nx = useSc ? -p.ty : p.nx;
-    const ny = useSc ? p.tx : p.ny;
-    const side = Math.sign((kart.x - p.x) * nx + (kart.y - p.y) * ny) || 1;
-    const push = Math.min(mainOver, scOver) * 0.55;
-    kart.x -= nx * side * push;
-    kart.y -= ny * side * push;
-    kart.vx *= 0.78; kart.vy *= 0.78;
+  // Lap and finish determination.
+  const newLap = Math.max(1, Math.floor(kart.distance / L) + 1);
+  if (newLap > kart.lap && !kart.finished) {
+    const lapTime = world.time - kart.lapStart;
+    kart.lastLap = lapTime;
+    if (kart.bestLap === 0 || lapTime < kart.bestLap) kart.bestLap = lapTime;
+    kart.lapStart = world.time;
+    kart.lap = newLap;
+    if (newLap > LAPS) {
+      kart.finished = true;
+      kart.finishTime = world.time;
+      world.finishOrder.push(kart.id);
+      kart.place = world.finishOrder.length;
+      fx('finish', { kart });
+    } else {
+      fx('lap', { kart, lap: newLap });
+    }
   }
-  if (kart.offroad && fx && fx.rand() < 0.18) fx.dust(kart);
-  if (kart.boost > 0 && fx && fx.rand() < 0.85) fx.flame(kart);
-  if (kart.slow > 0 && fx && fx.rand() < 0.45) fx.slowDrip(kart);
+  return kart;
 }
 
-export function resolveKartCollisions(karts, fx) {
+export function resolveKartCollisions(karts, track, fx = () => {}) {
   for (let i = 0; i < karts.length; i++) {
     for (let j = i + 1; j < karts.length; j++) {
       const a = karts[i], b = karts[j];
-      if (a.finished && b.finished) continue;
+      if (a.onShortcut !== b.onShortcut) continue;
       const dx = b.x - a.x, dy = b.y - a.y;
       const d = Math.hypot(dx, dy);
-      if (d >= 23 || d < 0.001) continue;
+      const min = 30;
+      if (d >= min || d < 0.001) continue;
       const nx = dx / d, ny = dy / d;
-      const overlap = (23 - d) * 0.5;
-      a.x -= nx * overlap; a.y -= ny * overlap;
-      b.x += nx * overlap; b.y += ny * overlap;
-      const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-      if (rel < 0) {
-        const imp = -rel * 0.45;
-        a.vx -= nx * imp; a.vy -= ny * imp;
-        b.vx += nx * imp; b.vy += ny * imp;
-        if (fx && Math.abs(rel) > 90) fx.bump(a, b);
+      const push = (min - d) * 0.5;
+      a.x -= nx * push; a.y -= ny * push;
+      b.x += nx * push; b.y += ny * push;
+      const avg = (a.speed + b.speed) * 0.5;
+      a.speed = a.speed * 0.85 + avg * 0.15;
+      b.speed = b.speed * 0.85 + avg * 0.15;
+      if (a.hitCooldown <= 0 && b.hitCooldown <= 0) {
+        a.hitCooldown = 0.25; b.hitCooldown = 0.25;
+        fx('bump', { a, b });
       }
     }
   }

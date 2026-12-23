@@ -1,190 +1,271 @@
-// tracks.js — spline geometry, arc-length projection, shortcuts, boost pads, item rows and grid slots.
-import { KART_COUNT, TILE_PATTERNS } from './config.js';
+// Closed Catmull-Rom spline resampling, arc-length projection, shortcuts, pads, tile rows, scenery, grid.
+import { TRACKS, GRID_ORDER, TILE_PATTERNS, TILE_LATS, W, H, clamp, wrap01 } from './config.js';
+
+const SAMPLE_STEP = 8;
 
 function catmull(p0, p1, p2, p3, t) {
-  const t2 = t * t, t3 = t2 * t;
-  return [
-    0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
-    0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
-  ];
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return {
+    x: 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+    y: 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+  };
 }
 
-function sampleClosed(points, perSeg = 36) {
-  const n = points.length, raw = [];
-  for (let i = 0; i < n; i++) {
-    const p0 = points[(i - 1 + n) % n], p1 = points[i];
-    const p2 = points[(i + 1) % n], p3 = points[(i + 2) % n];
-    for (let k = 0; k < perSeg; k++) raw.push(catmull(p0, p1, p2, p3, k / perSeg));
+function buildSpline(pts, closed) {
+  const dense = [];
+  const n = pts.length;
+  const segs = closed ? n : n - 1;
+  for (let i = 0; i < segs; i++) {
+    const p0 = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[closed ? (i + 1) % n : i + 1];
+    const p3 = pts[closed ? (i + 2) % n : Math.min(n - 1, i + 2)];
+    const steps = 28;
+    for (let k = 0; k < steps; k++) dense.push(catmull(p0, p1, p2, p3, k / steps));
   }
-  return raw;
-}
-
-function sampleOpen(points, perSeg = 28) {
-  const ext = [points[0], ...points, points[points.length - 1]];
-  const raw = [];
-  for (let i = 0; i < ext.length - 3; i++) {
-    for (let k = 0; k < perSeg; k++) raw.push(catmull(ext[i], ext[i + 1], ext[i + 2], ext[i + 3], k / perSeg));
-  }
-  raw.push(points[points.length - 1]);
-  return raw;
-}
-
-function resample(raw, spacing) {
+  if (!closed) dense.push({ x: pts[n - 1][0], y: pts[n - 1][1] });
   const cum = [0];
-  for (let i = 1; i < raw.length; i++) {
-    const dx = raw[i][0] - raw[i - 1][0], dy = raw[i][1] - raw[i - 1][1];
-    cum.push(cum[i - 1] + Math.hypot(dx, dy));
+  for (let i = 1; i < dense.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y));
   }
-  const length = cum[cum.length - 1];
-  const count = Math.max(64, Math.round(length / spacing));
-  const step = length / count;
-  const out = [];
+  const total = cum[cum.length - 1];
+  const count = Math.max(8, Math.round(total / SAMPLE_STEP));
+  const samples = [];
   let j = 0;
   for (let i = 0; i < count; i++) {
-    const target = i * step;
-    while (j < cum.length - 2 && cum[j + 1] < target) j++;
-    const span = Math.max(1e-6, cum[j + 1] - cum[j]);
-    const a = (target - cum[j]) / span;
-    out.push({
-      x: raw[j][0] + (raw[j + 1][0] - raw[j][0]) * a,
-      y: raw[j][1] + (raw[j + 1][1] - raw[j][1]) * a,
-      s: target,
-    });
+    const s = (i / count) * total;
+    while (j < cum.length - 2 && cum[j + 1] < s) j++;
+    const seg = cum[j + 1] - cum[j] || 1;
+    const t = clamp((s - cum[j]) / seg, 0, 1);
+    samples.push({ x: dense[j].x + (dense[j + 1].x - dense[j].x) * t, y: dense[j].y + (dense[j + 1].y - dense[j].y) * t, s, f: i / count });
   }
   for (let i = 0; i < count; i++) {
-    const prev = out[(i - 1 + count) % count], next = out[(i + 1) % count];
-    const tx = next.x - prev.x, ty = next.y - prev.y;
-    const len = Math.hypot(tx, ty) || 1;
-    out[i].tx = tx / len; out[i].ty = ty / len;
-    out[i].nx = -out[i].ty; out[i].ny = out[i].tx;
+    const prev = samples[closed ? (i - 1 + count) % count : Math.max(0, i - 1)];
+    const next = samples[closed ? (i + 1) % count : Math.min(count - 1, i + 1)];
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    const d = Math.hypot(dx, dy) || 1;
+    samples[i].tx = dx / d;
+    samples[i].ty = dy / d;
+    samples[i].nx = -dy / d;
+    samples[i].ny = dx / d;
   }
-  return { pts: out, length, count };
+  for (let i = 0; i < count; i++) {
+    const a = samples[closed ? (i - 1 + count) % count : Math.max(0, i - 1)];
+    const b = samples[closed ? (i + 1) % count : Math.min(count - 1, i + 1)];
+    const dot = clamp(a.tx * b.tx + a.ty * b.ty, -1, 1);
+    const cross = a.tx * b.ty - a.ty * b.tx;
+    samples[i].curv = Math.atan2(cross, dot) / (2 * SAMPLE_STEP);
+  }
+  return { samples, length: total, closed };
 }
 
-export function buildTrack(spec) {
-  const { pts, length, count } = resample(sampleClosed(spec.points), 4.5);
-  const track = {
-    spec, pts, length, count, halfWidth: spec.width / 2,
-    startS: spec.startFrac * length,
-    shortcut: null, boostPads: [], itemBoxes: [], scenery: [],
-  };
-
+function makePath(spline) {
+  const { samples, length, closed } = spline;
+  const count = samples.length;
   function pointAt(s) {
-    const wrap = ((s % length) + length) % length;
-    const f = wrap / length * count;
-    const i = Math.floor(f) % count, a = f - Math.floor(f);
-    const p = pts[i], q = pts[(i + 1) % count];
+    if (closed) s = ((s % length) + length) % length;
+    else s = clamp(s, 0, length);
+    const u = (s / length) * count;
+    const i = Math.min(count - 1, Math.floor(u));
+    const k = u - i;
+    const a = samples[i];
+    const b = samples[closed ? (i + 1) % count : Math.min(count - 1, i + 1)];
+    const tx = a.tx + (b.tx - a.tx) * k;
+    const ty = a.ty + (b.ty - a.ty) * k;
+    const d = Math.hypot(tx, ty) || 1;
     return {
-      x: p.x + (q.x - p.x) * a, y: p.y + (q.y - p.y) * a,
-      tx: p.tx + (q.tx - p.tx) * a, ty: p.ty + (q.ty - p.ty) * a,
-      nx: p.nx + (q.nx - p.nx) * a, ny: p.ny + (q.ny - p.ny) * a,
-      s: wrap, idx: i,
+      x: a.x + (b.x - a.x) * k,
+      y: a.y + (b.y - a.y) * k,
+      s, f: s / length,
+      tx: tx / d, ty: ty / d,
+      nx: -ty / d, ny: tx / d,
+      curv: a.curv + (b.curv - a.curv) * k,
     };
   }
-  track.pointAt = pointAt;
-
-  function project(x, y, hint = null) {
-    let best = -1, bestD2 = Infinity;
-    if (hint === null || hint === undefined) {
+  function project(x, y, hint) {
+    let best = -1;
+    let bestD = Infinity;
+    let lo = 0;
+    let hi = count - 1;
+    if (typeof hint === 'number' && Number.isFinite(hint)) {
+      const hiIdx = closed ? Math.floor((hint / length) * count) : clamp(Math.round(hint), 0, count - 1);
+      const radius = closed ? 36 : 60;
+      for (let d = -radius; d <= radius; d++) {
+        const i = closed ? ((hiIdx + d) % count + count) % count : hiIdx + d;
+        if (i < 0 || i >= count) continue;
+        const dx = x - samples[i].x, dy = y - samples[i].y;
+        const dist = dx * dx + dy * dy;
+        if (dist < bestD) { bestD = dist; best = i; }
+      }
+    }
+    if (best < 0) {
       for (let i = 0; i < count; i++) {
-        const dx = x - pts[i].x, dy = y - pts[i].y, d2 = dx * dx + dy * dy;
-        if (d2 < bestD2) { bestD2 = d2; best = i; }
-      }
-    } else {
-      const span = 90;
-      for (let k = -span; k <= span; k++) {
-        const i = ((hint + k) % count + count) % count;
-        const dx = x - pts[i].x, dy = y - pts[i].y, d2 = dx * dx + dy * dy;
-        if (d2 < bestD2) { bestD2 = d2; best = i; }
+        const dx = x - samples[i].x, dy = y - samples[i].y;
+        const dist = dx * dx + dy * dy;
+        if (dist < bestD) { bestD = dist; best = i; }
       }
     }
-    const p = pts[best];
-    const lat = (x - p.x) * p.nx + (y - p.y) * p.ny;
-    return { idx: best, s: p.s, dist: Math.sqrt(bestD2), lat, p };
+    const a = samples[best];
+    const b = samples[closed ? (best + 1) % count : Math.min(count - 1, best + 1)];
+    const vx = b.x - a.x, vy = b.y - a.y;
+    const segLen2 = vx * vx + vy * vy || 1;
+    const t = clamp(((x - a.x) * vx + (y - a.y) * vy) / segLen2, 0, 1);
+    const px = a.x + vx * t, py = a.y + vy * t;
+    const tx = a.tx + (b.tx - a.tx) * t, ty = a.ty + (b.ty - a.ty) * t;
+    const td = Math.hypot(tx, ty) || 1;
+    const nx = -ty / td, ny = tx / td;
+    const s = (a.s + Math.sqrt(segLen2) * t) % length;
+    return {
+      x: px, y: py, s, f: s / length, idx: best,
+      tx: tx / td, ty: ty / td, nx, ny,
+      lat: (x - px) * nx + (y - py) * ny,
+      curv: a.curv,
+      dist: Math.hypot(x - px, y - py),
+    };
   }
-  track.project = project;
+  return { samples, length, closed, pointAt, project };
+}
 
-  // Shortcut chord: an optional narrow lane that skips a bend.
-  const sc = spec.shortcut;
-  if (sc) {
-    const from = pointAt(sc.from * length), to = pointAt(sc.to * length);
-    const raw = sampleOpen([[from.x, from.y], ...sc.via, [to.x, to.y]]);
-    const res = resample(raw, 6);
-    const line = res.pts.map((p, i) => {
-      const prev = res.pts[Math.max(0, i - 1)], next = res.pts[Math.min(res.pts.length - 1, i + 1)];
-      const tx = next.x - prev.x, ty = next.y - prev.y, l = Math.hypot(tx, ty) || 1;
-      return { x: p.x, y: p.y, tx: tx / l, ty: ty / l };
-    });
-    track.shortcut = { name: sc.name, line, halfWidth: sc.width / 2, length: res.length };
-  }
+function forwardGap(a, b, len) {
+  return ((b - a) % len + len) % len;
+}
 
-  function distToShortcut(x, y) {
-    if (!track.shortcut) return Infinity;
-    let best = Infinity, closest = null;
-    for (const p of track.shortcut.line) {
-      const d2 = (x - p.x) ** 2 + (y - p.y) ** 2;
-      if (d2 < best) { best = d2; closest = p; }
-    }
-    return { dist: Math.sqrt(best), p: closest };
-  }
-  track.distToShortcut = distToShortcut;
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-  // Boost pads: chevrons that add a surge of speed when crossed.
-  for (const pad of spec.boostPads) {
+function hashString(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+export function buildTrack(id) {
+  const cfg = TRACKS[id];
+  if (!cfg) throw new Error(`unknown track: ${id}`);
+  const main = makePath(buildSpline(cfg.points, true));
+  const L = main.length;
+  const startS = wrap01(cfg.startFrac) * L;
+
+  const sc = cfg.shortcut;
+  const pFrom = main.pointAt(wrap01(sc.from) * L);
+  const pTo = main.pointAt(wrap01(sc.to) * L);
+  const virtualSpan = forwardGap(pFrom.s, pTo.s, L);
+  const scPts = [[pFrom.x, pFrom.y], ...sc.via, [pTo.x, pTo.y]];
+  const shortcut = makePath(buildSpline(scPts, false));
+  shortcut.name = sc.name;
+  shortcut.width = sc.width;
+  shortcut.startS = pFrom.s;
+  shortcut.endS = pTo.s;
+  shortcut.fromFrac = wrap01(sc.from);
+  shortcut.toFrac = wrap01(sc.to);
+  shortcut.virtualSpan = virtualSpan;
+
+  // Shortcut-side direction relative to main track at entry (for player entry detection).
+  const scMid = shortcut.pointAt(Math.min(60, shortcut.length * 0.3));
+  const entryProj = main.project(scMid.x, scMid.y, pFrom.s);
+  shortcut.entrySide = Math.sign(entryProj.lat) || 1;
+  shortcut.exit = shortcut.pointAt(shortcut.length);
+  shortcut.entry = shortcut.pointAt(0);
+
+  const boostPads = cfg.boostPads.map((pad, i) => {
     let p;
-    if (pad.shortcut && track.shortcut) {
-      const line = track.shortcut.line;
-      p = line[Math.floor(line.length * (pad.frac - sc.from + 1) % line.length)] || line[Math.floor(line.length / 2)];
-      // Place shortcut pads at the pad's fractional position along the shortcut itself.
-      p = line[Math.floor(line.length * 0.72)];
+    if (pad.shortcut) {
+      const frac = wrap01(pad.frac);
+      const gap = forwardGap(shortcut.fromFrac, frac, 1);
+      const u = shortcut.virtualSpan > 0 ? clamp(gap / shortcut.virtualSpan, 0, 1) : 0;
+      p = shortcut.pointAt(u * shortcut.length);
+      p.x += p.nx * pad.line;
+      p.y += p.ny * pad.line;
     } else {
-      p = pointAt(pad.frac * length);
-      const l = pad.line || 0;
-      p = { ...p, x: p.x + p.nx * l, y: p.y + p.ny * l };
+      p = main.pointAt(wrap01(pad.frac) * L);
+      p.x += p.nx * pad.line;
+      p.y += p.ny * pad.line;
     }
-    track.boostPads.push({ x: p.x, y: p.y, tx: p.tx, ty: p.ty, cooldown: 0 });
-  }
+    return {
+      id: i, s: pad.frac * L, frac: wrap01(pad.frac), line: pad.line,
+      shortcut: !!pad.shortcut, x: p.x, y: p.y, tx: p.tx, ty: p.ty, nx: p.nx, ny: p.ny,
+    };
+  });
 
-  // Visible item tile rows: three labelled pickup tiles across the road at each row.
-  // Each lane grants the exact item drawn on it (BOOST / SHIELD / SLOW TRAP / SPARK),
-  // so both the player and the rival AI can read the road and pick a lane.
-  spec.itemRows.forEach((frac, row) => {
-    const c = pointAt(frac * length);
-    const pattern = TILE_PATTERNS[row % TILE_PATTERNS.length];
-    [-17, 0, 17].forEach((lat, lane) => {
-      track.itemBoxes.push({
-        x: c.x + c.nx * lat, y: c.y + c.ny * lat,
-        s: frac * length, lat, row, lane,
-        kind: pattern[lane],
-        active: true, respawn: 0, flash: 0,
-        phase: (frac * 13 + lat) % 6.28,
+  const itemBoxes = [];
+  cfg.itemRows.forEach((rowFrac, row) => {
+    const s = wrap01(rowFrac) * L;
+    const p = main.pointAt(s);
+    TILE_LATS.forEach((lat, lane) => {
+      itemBoxes.push({
+        kind: TILE_PATTERNS[row % TILE_PATTERNS.length][lane],
+        row, lane, s, lat, f: wrap01(rowFrac),
+        x: p.x + p.nx * lat, y: p.y + p.ny * lat,
+        active: true, respawn: 0, flash: 0, phase: (row * 3 + lane) * 0.72,
       });
     });
   });
 
-  // Deterministic roadside scenery (rocks, palms, lanterns, buoys).
-  let seed = spec.id === 'cinder' ? 1337 : (spec.id === 'tidal' ? 7331 : 24680);
-  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  for (let attempt = 0; attempt < 900 && track.scenery.length < 78; attempt++) {
-    const x = 40 + rand() * 1200, y = 42 + rand() * 636;
-    const pr = project(x, y);
-    if (pr.dist < track.halfWidth + 30) continue;
-    if (track.shortcut && distToShortcut(x, y).dist < track.shortcut.halfWidth + 22) continue;
-    track.scenery.push({ x, y, r: 6 + rand() * 14, kind: Math.floor(rand() * 3), rot: rand() * 6.28 });
+  // Deterministic roadside scenery placed outside the road and shortcut.
+  const rng = mulberry32(hashString(id));
+  const scenery = [];
+  const kinds = id === 'cinder' ? ['rock', 'cactus', 'palm', 'cliff']
+    : id === 'tidal' ? ['lantern', 'lotus', 'palm', 'reed']
+    : ['pine', 'crystal', 'crag', 'lantern'];
+  for (let i = 0; i < 150; i++) {
+    const s = rng() * L;
+    const side = rng() < 0.5 ? -1 : 1;
+    const off = cfg.width * 0.5 + 30 + rng() * 135;
+    const p = main.pointAt(s);
+    const x = p.x + p.nx * off * side;
+    const y = p.y + p.ny * off * side;
+    if (x < -30 || x > W + 30 || y < -30 || y > H + 30) continue;
+    const scProj = shortcut.project(x, y);
+    if (scProj.dist < shortcut.width * 0.5 + 22) continue;
+    scenery.push({
+      x, y, kind: kinds[Math.floor(rng() * kinds.length)],
+      size: 0.7 + rng() * 0.8, seed: rng(), depth: rng(),
+    });
   }
+  scenery.sort((a, b) => a.y - b.y);
 
-  // Starting grid: 2 columns x 5 rows behind the start/finish stripe.
-  track.grid = [];
-  for (let i = 0; i < KART_COUNT; i++) {
-    const row = Math.floor(i / 2), col = i % 2;
-    const p = pointAt(track.startS - 30 - row * 32);
+  // 2 columns x 5 rows behind the start line; slot 6 is the player (P7).
+  const gridGap = Math.min(36, (startS - 18) / 5.2);
+  const grid = GRID_ORDER.map((_, slot) => {
+    const row = Math.floor(slot / 2);
+    const col = slot % 2;
+    const s = startS - 22 - row * gridGap - (col === 1 ? 8 : 0);
+    const p = main.pointAt(s);
     const lat = col === 0 ? -14 : 14;
-    track.grid.push({ x: p.x + p.nx * lat, y: p.y + p.ny * lat, angle: Math.atan2(p.ty, p.tx), s: p.s });
-  }
+    return {
+      slot, row, col, s, lat,
+      x: p.x + p.nx * lat, y: p.y + p.ny * lat,
+      angle: Math.atan2(p.ty, p.tx),
+    };
+  });
 
-  return track;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of main.samples) {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  }
+  const bbox = { minX, minY, maxX, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, w: maxX - minX, h: maxY - minY };
+
+  return {
+    id, cfg, main, L, startS, shortcut, boostPads, itemBoxes, scenery, grid, bbox,
+    pointAt: (s) => main.pointAt(s),
+    project: (x, y, hint) => main.project(x, y, hint),
+    forwardGap: (a, b) => forwardGap(a, b, L),
+    wrapS: (s) => ((s % L) + L) % L,
+  };
 }
 
-export function forwardGap(a, b, length) {
-  return ((b - a) % length + length) % length;
+export function loadTracks() {
+  const map = {};
+  for (const id of ['cinder', 'tidal', 'aurora']) map[id] = buildTrack(id);
+  return map;
 }

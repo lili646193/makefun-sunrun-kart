@@ -1,56 +1,62 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SUNRUN KART GRAND PRIX</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ffd24a'/%3E%3Ctext x='16' y='23' font-size='20' text-anchor='middle' font-weight='bold' fill='%23142032'%3ES%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SUNRUN KART GRAND PRIX v3</title>
+<link rel="stylesheet" href="./style.css">
 </head>
 <body>
 <div id="stage">
   <canvas id="game" width="1280" height="720"></canvas>
 
-  <div id="titleOverlay" class="overlay">
-    <div class="poster-top">
-      <div class="kicker">SUNRUN CHAMPIONSHIP · SEASON 07</div>
-      <h1><span>SUNRUN</span> KART <em>GRAND PRIX</em></h1>
+  <div id="poster" class="overlay">
+    <div class="poster-card">
+      <div class="eyebrow">MAKE.FUN · BEST KART RACER · V3</div>
+      <h1>SUNRUN KART<br><span>GRAND PRIX</span></h1>
       <p class="hook">Drift the coast to charge your boost · 3 circuits · 9 rivals · 3 laps</p>
-    </div>
-    <div class="poster-bottom">
-      <div class="poster-card">
-        <div class="card-title">THE RACE</div>
-        <p>10 karts, 3 laps, three hand-built circuits. Hold <b>SHIFT</b> while steering to charge a drift boost: blue → amber → <b>ULTRA</b>. Release to launch.</p>
-        <p>Read the labelled road tiles: <b>TURBO</b>, <b>SHIELD</b>, <b>SLOW TRAP</b> and <b>SPARK</b>. Rivals <b>chase</b>, <b>block</b> and fire items — cut the shortcut to leapfrog them.</p>
+      <div class="rules">
+        <div class="rule"><b>DRIFT</b><span>Hold <kbd>SHIFT</kbd> + steer to charge <em>MINI → SUPER → ULTRA</em>, then release for boost.</span></div>
+        <div class="rule"><b>TILES</b><span>Visible 24×24 item tiles give exactly what they show: <em>&gt;&gt; TURBO · ◇ SHIELD · ▼ SLOW TRAP · ⚡ SPARK</em>.</span></div>
+        <div class="rule"><b>RIVALS</b><span><em>CHS</em> chases &amp; hunts tiles · <em>BLK</em> blocks the inside &amp; drops slicks · <em>ITM</em> times items.</span></div>
       </div>
-      <div class="poster-actions">
-        <button id="btnStart" class="big-btn">RACE NOW <kbd>ENTER</kbd></button>
-        <div class="track-pick">
-          <button id="btnTrack1" class="track-btn active">1 · CINDER COAST</button>
-          <button id="btnTrack2" class="track-btn">2 · TIDAL GARDENS</button>
-          <button id="btnTrack3" class="track-btn">3 · AURORA RIDGE</button>
-        </div>
-        <div class="poster-keys">
-          <kbd>W/↑</kbd> gas · <kbd>A D</kbd> steer · <kbd>SHIFT</kbd> drift · <kbd>SPACE</kbd> item · <kbd>R</kbd> restart · <kbd>M</kbd> mute · <kbd>ESC</kbd> title
-        </div>
+      <div class="section-label">SELECT CIRCUIT</div>
+      <div class="track-buttons">
+        <button class="track-btn" data-track="cinder"><kbd>1</kbd> CINDER COAST</button>
+        <button class="track-btn" data-track="tidal"><kbd>2</kbd> TIDAL GARDENS</button>
+        <button class="track-btn" data-track="aurora"><kbd>3</kbd> AURORA RIDGE</button>
+      </div>
+      <button id="raceNow" class="primary">RACE NOW <kbd>ENTER</kbd></button>
+      <div class="keybar">
+        <span><kbd>W</kbd>/<kbd>↑</kbd> GAS</span><span><kbd>A</kbd><kbd>D</kbd> STEER</span><span><kbd>SHIFT</kbd> DRIFT</span>
+        <span><kbd>SPACE</kbd> ITEM</span><span><kbd>R</kbd> RESTART</span><span><kbd>T</kbd> CIRCUIT</span>
+        <span><kbd>Z</kbd> ZOOM</span><span><kbd>M</kbd> MUTE</span><span><kbd>ESC</kbd> TITLE</span>
       </div>
     </div>
   </div>
 
-  <div id="finishOverlay" class="overlay hidden">
+  <div id="finish" class="overlay hidden">
     <div class="finish-card">
-      <div id="finishBadge" class="finish-badge">1ST PLACE</div>
-      <div id="finishSub" class="finish-sub">CINDER COAST · 3 LAPS</div>
-      <div id="finishTime" class="finish-time">0:34.82</div>
-      <table id="resultTable" class="result-table"></table>
+      <div class="finish-top">
+        <div id="finishBadge">1ST PLACE</div>
+        <div class="finish-meta">
+          <div id="finishTrack">CINDER COAST</div>
+          <div id="finishTime">TOTAL 1:23.420</div>
+        </div>
+      </div>
+      <h2>GRAND PRIX RESULTS</h2>
+      <table id="resultsTable">
+        <thead><tr><th>POS</th><th>DRIVER</th><th>ROLE</th><th>TOTAL</th><th>BEST LAP</th></tr></thead>
+        <tbody></tbody>
+      </table>
       <div class="finish-actions">
-        <button id="btnAgain" class="big-btn">RACE AGAIN <kbd>R</kbd></button>
-        <button id="btnNext" class="mid-btn">NEXT CIRCUIT <kbd>T</kbd></button>
-        <button id="btnTitle" class="mid-btn">TITLE <kbd>ESC</kbd></button>
+        <button id="raceAgain" class="primary">RACE AGAIN <kbd>R</kbd></button>
+        <button id="nextCircuit">NEXT CIRCUIT <kbd>T</kbd></button>
+        <button id="toTitle">TITLE <kbd>ESC</kbd></button>
       </div>
     </div>
   </div>
 </div>
-<script type="module" src="src/main.js"></script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>
