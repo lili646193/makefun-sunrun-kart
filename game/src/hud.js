@@ -1,215 +1,198 @@
-// HUD: lap/pos/time/best, whole-track minimap, drift gauge, item slot, status badges, keybind strip.
-import { W, H, LAPS, KART_COUNT, ITEMS, DRIFT_FULL, DRIFT_MARKS, DRIFT_BOOSTS, clamp } from './config.js';
+// hud.js — high-contrast lap/position/time readout, drift gauge, item slot, minimap and keybind strip.
+import { W, H, LAPS, KART_COUNT, ITEMS, DRIFT_FULL, DRIFT_MARKS } from './config.js';
+import { DRIFT_TIERS } from './physics.js';
 
-export function formatTime(sec) {
-  if (!sec || !Number.isFinite(sec) || sec < 0) return '--:--.---';
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  const ms = Math.floor((sec % 1) * 1000);
-  return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+export function formatTime(t) {
+  if (t === null || t === undefined || !isFinite(t)) return '--:--.--';
+  const m = Math.floor(t / 60), s = Math.floor(t % 60), cs = Math.floor((t * 100) % 100);
+  return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
-function ordinal(n) {
-  return n === 1 ? '1ST' : n === 2 ? '2ND' : n === 3 ? '3RD' : `${n}TH`;
-}
-
-function panel(ctx, x, y, w, h, alpha = 0.78) {
-  ctx.fillStyle = `rgba(16,12,28,${alpha})`;
+function panel(ctx, x, y, w, h, alpha = 0.88) {
+  ctx.fillStyle = `rgba(11,16,28,${alpha})`;
   ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,210,74,0.75)'; ctx.lineWidth = 2; ctx.stroke();
 }
 
-function minimap(ctx, world, ui) {
-  const x = W - 286, y = 16, w = 268, h = 180;
-  panel(ctx, x, y, w, h, 0.80);
-  const b = world.track.bbox;
-  const pad = 56;
-  const scale = Math.min((w - 24) / (b.w + pad * 2), (h - 38) / (b.h + pad * 2));
-  const cx = x + w / 2, cy = y + 24 + (h - 32) / 2;
-  const map = (wx, wy) => [cx + (wx - b.cx) * scale, cy + (wy - b.cy) * scale];
+function keycap(ctx, x, y, label, w) {
+  ctx.fillStyle = '#f4f7fb';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 22, 4); ctx.fill();
+  ctx.fillStyle = '#9aa9bd';
+  ctx.fillRect(x + 1, y + 19, w - 2, 3);
+  ctx.fillStyle = '#152033';
+  ctx.font = '900 12px Arial, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + 11);
+  return x + w + 5;
+}
 
-  ctx.font = 'bold 11px ui-monospace, monospace';
-  ctx.fillStyle = 'rgba(255,255,255,0.72)';
+export function drawHud(ctx, world, opts = {}) {
+  const p = world.player;
+  const rank = world.karts.filter(k => !k.finished && k.progress > p.progress).length + 1;
+  const time = world.phase === 'countdown' ? 0 : world.raceTime;
+  const accent = world.track.spec.palette.accent;
+
+  // --- Top-left: lap / position / time ---
+  panel(ctx, 30, 30, 318, 116);
+  ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillText(`CIRCUIT MAP · ${world.track.cfg.name}`, x + 12, y + 18);
+  ctx.fillStyle = '#9fb2cc';
+  ctx.font = '800 13px Arial, sans-serif';
+  ctx.fillText('LAP', 46, 50);
+  ctx.fillText('POS', 184, 50);
+  ctx.fillStyle = '#ffd24a';
+  ctx.font = '900 38px "Arial Black", Arial, sans-serif';
+  ctx.fillText(`${Math.min(p.lap, LAPS)}/${LAPS}`, 44, 82);
+  ctx.fillStyle = rank === 1 ? '#7be3e0' : '#ffffff';
+  ctx.fillText(`${rank}/${KART_COUNT}`, 180, 82);
+  ctx.fillStyle = '#e7eef7';
+  ctx.font = '800 17px Arial, sans-serif';
+  ctx.fillText(`TIME ${formatTime(time)}`, 46, 124);
+  ctx.fillStyle = '#9fb2cc';
+  ctx.font = '700 13px Arial, sans-serif';
+  ctx.fillText(`BEST ${formatTime(p.bestLap)}`, 196, 124);
 
-  const drawLine = (samples, closed, width, color, dash = null) => {
-    ctx.save();
+  // --- Top-right: circuit minimap (whole track + all 10 karts in one frame) ---
+  const mx = 1012, my = 30, mw = 238, mh = 166;
+  panel(ctx, mx, my, mw, mh);
+  const pts = world.track.pts;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const q of pts) {
+    minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+    minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+  }
+  const pad = 16, scale = Math.min((mw - pad * 2) / (maxX - minX), (mh - pad * 2 - 18) / (maxY - minY));
+  const ox = mx + (mw - (maxX - minX) * scale) / 2 - minX * scale;
+  const oy = my + 22 + (mh - 22 - (maxY - minY) * scale) / 2 - minY * scale;
+  ctx.fillStyle = accent;
+  ctx.font = '900 12px Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(world.track.spec.name, mx + 12, my + 13);
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i += 3) {
+    const X = ox + pts[i].x * scale, Y = oy + pts[i].y * scale;
+    if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
+  }
+  ctx.closePath();
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 7; ctx.stroke();
+  ctx.strokeStyle = '#e6edf7'; ctx.lineWidth = 2.5; ctx.stroke();
+  if (world.track.shortcut) {
     ctx.beginPath();
-    samples.forEach((p, i) => {
-      const [mx, my] = map(p.x, p.y);
-      if (i === 0) ctx.moveTo(mx, my); else ctx.lineTo(mx, my);
-    });
-    if (closed) ctx.closePath();
-    ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = color;
-    if (dash) ctx.setLineDash(dash);
-    ctx.stroke();
-    ctx.restore();
-  };
-  drawLine(world.track.shortcut.samples, false, 3, world.track.cfg.palette.sand, [4, 4]);
-  drawLine(world.track.main.samples, true, 6, 'rgba(255,255,255,0.22)');
-  drawLine(world.track.main.samples, true, 3.5, world.track.cfg.palette.roadEdge);
-  const [sx, sy] = map(world.track.pointAt(world.track.startS).x, world.track.pointAt(world.track.startS).y);
-  ctx.fillStyle = '#ffd24a'; ctx.fillRect(sx - 3, sy - 3, 6, 6);
-
-  for (const k of world.karts) {
-    const [kx, ky] = map(k.x, k.y);
-    ctx.beginPath(); ctx.arc(kx, ky, k.isPlayer ? 5.2 : 3.4, 0, Math.PI * 2);
-    ctx.fillStyle = k.color; ctx.fill();
-    if (k.isPlayer) {
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.stroke();
+    for (let i = 0; i < world.track.shortcut.line.length; i += 2) {
+      const q = world.track.shortcut.line[i];
+      const X = ox + q.x * scale, Y = oy + q.y * scale;
+      if (i === 0) ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
     }
+    ctx.strokeStyle = '#ffd24a'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
   }
-}
+  for (const k of world.karts) {
+    ctx.fillStyle = k.color;
+    ctx.beginPath(); ctx.arc(ox + k.x * scale, oy + k.y * scale, k.isPlayer ? 5.5 : 3.8, 0, 6.28); ctx.fill();
+    if (k.isPlayer) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); }
+  }
 
-export function drawHud(ctx, world, ui) {
-  const p = world.track.cfg.palette;
-  const player = ui.player || world.karts[0];
-  if (!player) return;
-
-  // Top-left telemetry panel.
-  panel(ctx, 18, 16, 258, 132);
-  ctx.fillStyle = p.accent;
-  ctx.font = 'bold 12px ui-monospace, monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText(world.track.cfg.name, 32, 36);
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${LAPS} LAPS · ${KART_COUNT} KARTS`, 262, 36);
-  ctx.textAlign = 'left';
-
-  const rows = [
-    ['LAP', `${Math.min(player.lap, LAPS)} / ${LAPS}`],
-    ['POS', ordinal(player.place)],
-    ['TIME', formatTime(Math.max(0, world.time - player.lapStart))],
-    ['BEST', formatTime(player.bestLap)],
-  ];
-  rows.forEach(([label, val], i) => {
-    const y = 62 + i * 22;
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.font = 'bold 12px ui-monospace, monospace';
-    ctx.fillText(label, 32, y);
-    ctx.fillStyle = i === 1 ? '#ffd24a' : '#fff8ea';
-    ctx.font = 'bold 14px ui-monospace, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(val, 262, y);
-    ctx.textAlign = 'left';
-  });
-
-  minimap(ctx, world, ui);
-
-  // Status badges.
-  let bx = 290;
-  const badge = (text, color) => {
-    ctx.font = 'bold 11px ui-monospace, monospace';
-    const w = ctx.measureText(text).width + 18;
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.roundRect(bx, 18, w, 22, 6); ctx.fill();
-    ctx.fillStyle = '#160f22';
-    ctx.textAlign = 'center';
-    ctx.fillText(text, bx + w / 2, 33);
-    ctx.textAlign = 'left';
-    bx += w + 8;
-  };
-  if (player.slow > 0) badge(`SLOWED ${player.slow.toFixed(1)}s`, '#ff8a3d');
-  if (player.shield > 0) badge(`SHIELD ${player.shield.toFixed(1)}s`, '#5de6ff');
-  if (ui.muted) badge('MUTED', '#ff5d7a');
-  if ((ui.cameraZoom || 1) > 1) badge('ZOOM', '#c98cff');
-  if (player.boost > 0) badge(`BOOST ${player.boost.toFixed(1)}s`, '#ffd24a');
-
-  // Drift charge gauge.
-  const gx = 18, gy = H - 126, gw = 268, gh = 78;
+  // --- Bottom-left: drift charge gauge ---
+  const gx = 30, gy = 548, gw = 356, gh = 106;
   panel(ctx, gx, gy, gw, gh);
-  ctx.font = 'bold 11px ui-monospace, monospace';
-  ctx.fillStyle = 'rgba(255,255,255,0.65)';
-  ctx.fillText('DRIFT CHARGE', gx + 12, gy + 20);
-  const tier = player.driftTier;
-  const label = tier > 0 ? `${DRIFT_BOOSTS[tier].label} READY` : (player.drifting ? 'CHARGING…' : 'HOLD SHIFT + STEER');
-  ctx.fillStyle = TIER_COLOR(tier);
+  ctx.fillStyle = '#e7eef7';
+  ctx.textAlign = 'left';
+  ctx.font = '900 14px Arial, sans-serif';
+  ctx.fillText('DRIFT CHARGE', gx + 14, gy + 20);
+  const tier = DRIFT_TIERS[p.tier];
+  ctx.fillStyle = p.tier > 0 ? tier.color : '#8fa3be';
   ctx.textAlign = 'right';
-  ctx.fillText(player.boost > 0 ? `BOOST ${player.boost.toFixed(2)}s` : label, gx + gw - 12, gy + 20);
-  ctx.textAlign = 'left';
-  const barX = gx + 12, barY = gy + 34, barW = gw - 24, barH = 16;
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.beginPath(); ctx.roundRect(barX, barY, barW, barH, 5); ctx.fill();
-  const frac = clamp(player.driftCharge / DRIFT_FULL, 0, 1);
-  if (frac > 0) {
-    const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    grad.addColorStop(0, '#ffd24a'); grad.addColorStop(0.62, '#ff8a3d'); grad.addColorStop(1, '#ff5d7a');
-    ctx.fillStyle = grad;
-    ctx.beginPath(); ctx.roundRect(barX, barY, Math.max(4, barW * frac), barH, 5); ctx.fill();
-  }
-  [DRIFT_MARKS[0], DRIFT_MARKS[1], DRIFT_FULL].forEach((mark, i) => {
-    const mx = barX + (mark / DRIFT_FULL) * barW;
-    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(mx, barY - 3); ctx.lineTo(mx, barY + barH + 3); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.65)';
-    ctx.font = 'bold 9px ui-monospace, monospace';
-    ctx.textAlign = i === 2 ? 'right' : 'center';
-    ctx.fillText(['MINI', 'SUPER', 'ULTRA'][i], i === 2 ? mx : mx, gy + 66);
-    ctx.textAlign = 'left';
-  });
+  ctx.font = '900 15px "Arial Black", Arial, sans-serif';
+  ctx.fillText(p.tier > 0 ? `${tier.name} READY` : (p.drifting ? 'CHARGING…' : 'HOLD SHIFT'), gx + gw - 14, gy + 20);
 
-  // Item slot.
-  const ix = W / 2 - 86, iy = H - 96, iw = 172, ih = 68;
-  panel(ctx, ix, iy, iw, ih, 0.86);
-  const flash = world.itemFlash || 0;
-  if (flash > 0) {
-    ctx.strokeStyle = `rgba(255,255,255,${clamp(flash, 0, 1)})`;
-    ctx.lineWidth = 3.5;
-    ctx.beginPath(); ctx.roundRect(ix, iy, iw, ih, 12); ctx.stroke();
+  const bx = gx + 14, by = gy + 36, bw = gw - 28, bh = 24;
+  ctx.fillStyle = '#1d2638';
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 6); ctx.fill();
+  const fill = Math.min(1, p.charge / DRIFT_FULL);
+  const fillColor = p.tier >= 3 ? '#ff4df0' : (p.tier === 2 ? '#ffb83c' : (p.tier === 1 ? '#62d8ff' : '#ffd24a'));
+  if (fill > 0) {
+    ctx.fillStyle = fillColor;
+    ctx.beginPath(); ctx.roundRect(bx, by, Math.max(6, bw * fill), bh, 6); ctx.fill();
   }
-  const item = player.item ? ITEMS[player.item] : null;
+  // Tier markers.
+  for (const t of [DRIFT_MARKS[0] / DRIFT_FULL, DRIFT_MARKS[1] / DRIFT_FULL]) {
+    ctx.fillStyle = 'rgba(11,16,28,0.85)';
+    ctx.fillRect(bx + bw * t - 1, by, 2, bh);
+  }
+  ctx.fillStyle = '#9fb2cc';
+  ctx.font = '700 11px Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('MINI', bx, gy + 78);
+  ctx.textAlign = 'center'; ctx.fillText('SUPER', bx + bw * 0.44, gy + 78);
+  ctx.textAlign = 'right'; ctx.fillText('ULTRA', bx + bw, gy + 78);
+  if (p.boost > 0) {
+    ctx.fillStyle = '#ffd24a';
+    ctx.textAlign = 'center';
+    ctx.font = '900 14px "Arial Black", Arial, sans-serif';
+    ctx.fillText(`BOOST ${p.boost.toFixed(1)}s`, gx + gw / 2, gy + 96);
+  }
+
+  // --- Item slot (flashes on tile pickup) ---
+  const ix = 400, iy = 548, iw = 118, ih = 106;
+  panel(ctx, ix, iy, iw, ih);
+  if (world.itemFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, world.itemFlash / 0.6);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(ix - 3, iy - 3, iw + 6, ih + 6, 14); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = '#9fb2cc';
   ctx.textAlign = 'center';
-  if (item) {
-    ctx.shadowColor = item.color; ctx.shadowBlur = 14;
-    ctx.fillStyle = item.color;
-    ctx.font = 'bold 30px ui-monospace, monospace';
-    ctx.fillText(item.glyph, ix + 36, iy + 43);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#fff8ea';
-    ctx.font = 'bold 13px ui-monospace, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(item.label, ix + 66, iy + 33);
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.font = '10px ui-monospace, monospace';
-    ctx.fillText('SPACE TO USE', ix + 66, iy + 50);
+  ctx.font = '800 12px Arial, sans-serif';
+  ctx.fillText('ITEM · SPACE', ix + iw / 2, iy + 17);
+  if (p.item) {
+    const it = ITEMS[p.item];
+    ctx.fillStyle = it.color;
+    ctx.beginPath(); ctx.roundRect(ix + 31, iy + 27, 56, 48, 8); ctx.fill();
+    ctx.fillStyle = '#141a2a';
+    ctx.font = '900 28px "Arial Black", Arial, sans-serif';
+    ctx.fillText(it.glyph, ix + iw / 2, iy + 52);
+    ctx.fillStyle = '#fff';
+    ctx.font = '900 12px Arial, sans-serif';
+    ctx.fillText(it.label, ix + iw / 2, iy + 89);
   } else {
-    ctx.fillStyle = 'rgba(255,255,255,0.38)';
-    ctx.font = 'bold 13px ui-monospace, monospace';
-    ctx.fillText('NO ITEM', ix + iw / 2, iy + 32);
-    ctx.font = '10px ui-monospace, monospace';
-    ctx.fillText('HIT A COLOURED TILE', ix + iw / 2, iy + 50);
+    ctx.fillStyle = '#3a455c';
+    ctx.beginPath(); ctx.roundRect(ix + 31, iy + 27, 56, 48, 8); ctx.fill();
+    ctx.fillStyle = '#8296b0';
+    ctx.font = '800 12px Arial, sans-serif';
+    ctx.fillText('EMPTY', ix + iw / 2, iy + 52);
   }
-  ctx.textAlign = 'left';
 
-  // Bottom persistent keybind strip.
-  ctx.fillStyle = 'rgba(12,9,22,0.84)';
-  ctx.fillRect(0, H - 30, W, 30);
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.beginPath(); ctx.moveTo(0, H - 30); ctx.lineTo(W, H - 30); ctx.stroke();
-  const keys = [
+  // --- Status badges (slow / mute / zoom) ---
+  const badges = [
+    p.slow > 0 ? `SLOWED ${p.slow.toFixed(1)}s ▼` : '',
+    opts.muted ? 'MUTED [M]' : '',
+    opts.zoom ? 'ZOOM [Z]' : '',
+  ].filter(Boolean);
+  if (badges.length) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = p.slow > 0 ? '#ff8a3d' : '#ffd24a';
+    ctx.font = '800 12px Arial, sans-serif';
+    ctx.fillText(badges.join(' · '), W - 34, 210);
+  }
+
+  // --- Bottom keybind strip ---
+  ctx.fillStyle = 'rgba(9,13,23,0.92)';
+  ctx.fillRect(0, 668, W, 52);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 668, W, 3);
+  let x = 28;
+  const y = 683;
+  const binds = [
     ['W/↑', 'GAS'], ['A D', 'STEER'], ['SHIFT', 'DRIFT'], ['SPACE', 'ITEM'],
     ['R', 'RESTART'], ['T', 'CIRCUIT'], ['Z', 'ZOOM'], ['M', 'MUTE'], ['ESC', 'TITLE'],
   ];
-  ctx.font = 'bold 11px ui-monospace, monospace';
-  let cx = 18;
-  for (const [key, act] of keys) {
-    const kw = ctx.measureText(key).width + 12;
-    ctx.fillStyle = 'rgba(255,255,255,0.14)';
-    ctx.beginPath(); ctx.roundRect(cx, H - 24, kw, 18, 4); ctx.fill();
-    ctx.fillStyle = '#ffd24a';
-    ctx.fillText(key, cx + 6, H - 11);
-    cx += kw + 6;
-    ctx.fillStyle = 'rgba(255,255,255,0.78)';
-    ctx.fillText(act, cx, H - 11);
-    cx += ctx.measureText(act).width + 20;
+  for (const [k, label] of binds) {
+    x = keycap(ctx, x, y, k, k.length > 4 ? 54 : (k.length > 2 ? 42 : 28));
+    ctx.fillStyle = '#e7eef7';
+    ctx.font = '800 13px Arial, sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + 2, y + 11);
+    x += ctx.measureText(label).width + 22;
   }
-}
-
-function TIER_COLOR(tier) {
-  return tier === 3 ? '#ff5d7a' : tier === 2 ? '#ff8a3d' : tier === 1 ? '#ffd24a' : 'rgba(255,255,255,0.65)';
 }
